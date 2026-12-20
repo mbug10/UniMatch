@@ -158,3 +158,9 @@ dt{color:#64718b}dd{margin:0;font-weight:600}
 .group{margin:12px 0 0;font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#64718b}
 .tags.soft span{background:#e3f4ec;color:#14634a}
 .past{font-size:14px;line-height:1.45;margin:6px 0 0}
+.note .actions{align-items:center;margin-top:10px}
+.note .actions .button,.note .actions button{padding:8px 14px;font-size:14px}
+.note .actions .status{color:#64718b;font-size:14px}
+.note .actions .button,.note .actions button{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;line-height:1}
+.profile h2 .avatar{margin-right:10px;vertical-align:middle}
+.note .actions a.button,.note .actions button,[data-layout=phone] .note .actions a.button,[data-layout=phone] .note .actions button{height:44px;min-height:44px;padding:0 16px;display:inline-flex;align-items:center;justify-content:center;line-height:1;vertical-align:middle}

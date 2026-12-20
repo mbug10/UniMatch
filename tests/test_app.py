@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory() as tmp:
         leader=client();post(leader,'login',{'account':'U1002','password':'demo1234'})
         check('leader notified','requested to join' in req(leader,'/?page=notifications'))
         w=req(leader,'/?page=workspace&team=1');rid=re.search(r"U1005.*?name='request' value='(\d+)'",w,re.S).group(1)
-        order=[w.index(n) for n in ('· U1005 · <span','Best match','· U1007 · <span','· U1008 · <span')]
+        order=[w.index(n) for n in ('· U1005 · <a','Best match','· U1007 · <a','· U1008 · <a')]
         check('applicants ranked by match score',order==sorted(order) and '100%' in w)
         check('student cannot approve own request','Only this team' in post(a,'approve',{'request':rid},400))
         post(a,'class',{'class':'CSIS405-01'})
@@ -206,9 +206,16 @@ with tempfile.TemporaryDirectory() as tmp:
         wid=re.findall(r"<h3>([^<]+)</h3>.*?page=workspace&team=(\d+)",mine);wid=[t for n,t in wid if n=='Study Buddy'][0]
         time.sleep(2.5);ws=req(sim,f'/?page=workspace&team={wid}');rids=re.findall(r"name='request' value='(\d+)'",ws)
         check('two classmates apply, ranked',len(set(rids))==2 and ws.count('Past project') + ws.count('Team projects')>=2)
-        post(sim,'approve',{'request':rids[0]})
+        alerts=req(sim,'/?page=notifications')
+        check('leader notification offers Accept, Reject and View profile',all(x in alerts for x in ("name='action' value='approve'","name='action' value='reject'",f"page=student&request={rids[0]}'>View profile")))
+        prof=req(sim,f'/?page=student&request={rids[0]}')
+        check('applicant profile shows fit and answers','Fit with Study Buddy' in prof and 'Compatibility with Study Buddy' in prof and 'Team projects:' in prof)
+        check('only the team leader can open an applicant profile','leader can see this profile' in req(second,f'/?page=student&request={rids[0]}',expected=400))
+        back=post(sim,'approve',{'request':rids[0],'back':'notifications'})
+        check('accepting from a notification stays on notifications','Request accepted.' in back and "<span class='status'>Accepted</span>" in back)
+        check('accepted student gets a View team button',"page=team&team=1'>View team</a>" in req(sim,'/?page=notifications'))
         check('accepting a classmate updates the team card','2 of 4 members' in req(sim,f'/?page=team&team={wid}'))
-        post(sim,'reject',{'request':rids[-1]})
+        post(sim,'reject',{'request':rids[-1],'back':'student'})
         check('rejecting a classmate leaves the team unchanged','2 of 4 members' in req(sim,f'/?page=team&team={wid}') and len(set(re.findall(r"name='request' value='(\d+)'",req(sim,f'/?page=workspace&team={wid}'))))==0)
         print('ALL HTTP WORKFLOW TESTS PASSED',flush=True)
     finally:

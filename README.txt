@@ -81,6 +81,9 @@ An audience is too small to fill a class, so the demo plays the other side:
 - A student who creates a team gets two requests from simulated classmates in
   the same class within about 15 seconds, one strong fit and one weaker, to
   accept or reject.
+- Notifications about a join request have buttons: the leader can View
+  profile (the applicant's answers and fit, explained from the leader's side),
+  Accept or Reject; an accepted student gets View team.
 - UNIMATCH_SIMULATE=0 turns this off; UNIMATCH_SIM_SECONDS changes the delay.
 There is no connection to any real university. In a real deployment the
 university's login and registration services would replace these tables.

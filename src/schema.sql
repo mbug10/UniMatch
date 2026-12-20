@@ -8,4 +8,4 @@ CREATE TABLE IF NOT EXISTS teams(id INTEGER PRIMARY KEY, title TEXT NOT NULL, de
 CREATE TABLE IF NOT EXISTS members(team INTEGER REFERENCES teams(id), student INTEGER REFERENCES users(id), PRIMARY KEY(team,student));
 CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY, team INTEGER REFERENCES teams(id), student INTEGER REFERENCES users(id), status TEXT NOT NULL CHECK(status IN ('pending','accepted','rejected','cancelled')), UNIQUE(team,student));
 CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, team INTEGER REFERENCES teams(id), title TEXT NOT NULL, due TEXT NOT NULL, assignee INTEGER REFERENCES users(id), status TEXT NOT NULL CHECK(status IN ('To do','In progress','Done')));
-CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY, student INTEGER REFERENCES users(id), message TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY, student INTEGER REFERENCES users(id), message TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0, request INTEGER NOT NULL DEFAULT 0);

@@ -101,6 +101,11 @@ PASS when the real leader signs out, waiting requests are answered
 PASS new team says classmates will ask to join
 PASS leader is notified of a classmate request
 PASS two classmates apply, ranked
+PASS leader notification offers Accept, Reject and View profile
+PASS applicant profile shows fit and answers
+PASS only the team leader can open an applicant profile
+PASS accepting from a notification stays on notifications
+PASS accepted student gets a View team button
 PASS accepting a classmate updates the team card
 PASS rejecting a classmate leaves the team unchanged
 ALL HTTP WORKFLOW TESTS PASSED
