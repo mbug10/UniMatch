@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert status==expected,(status,expected,body[:200]);return body
     def post(c,action,fields=None,expected=200):
         data={'action':action,**(fields or {})}
-        if action not in ('login','guest','lookup','activate'):
+        if action not in ('login','lookup','activate'):
             token=re.search(r"name='csrf' value='([^']+)'",req(c)).group(1);data['csrf']=token
         return req(c,'/action',data,expected)
     def check(name,claim):assert claim,name; print('PASS',name,flush=True)
@@ -30,19 +30,28 @@ with tempfile.TemporaryDirectory() as tmp:
         # Account creation: the registrar's record is found first, then the student adds a password and a profile.
         new=client();find=req(new,'/signup');key=re.search(r"name='record' value='([^']+)'",find).group(1);uid=re.search(r"id='uid' value='(U\d+)' readonly",find).group(1)
         record=post(new,'lookup',{'record':key,'name':'Maha'})
-        check('registrar record found by university ID','We found you, Maha' in record and uid in record and record.count('<li><b>')==4 and 'CSIS330-01' in record)
+        check('registrar record found by university ID','We found you, Maha' in record and uid in record and 3<=record.count('<li><b>')<=5 and 'CSIS330-01' in record)
         short=post(new,'activate',{'record':key,'password':'short'},400)
         check('short password rejected and record kept','at least 8 characters' in short and uid in short)
         made=post(new,'activate',{'record':key,'password':'made-up-99'})
-        check('account starts with the registered classes','already had your 4 classes' in made and 'CSIS330-01' in made and 'What can you do?' in made)
-        check('profile setup asks for skills, days and style','When are you free?' in post(new,'setup',{'step':'1','skills':'cpp,sql'}) and 'How do you like to work?' in post(new,'setup',{'step':'2','slots':'sun'}))
-        ready=post(new,'setup',{'step':'3','role':'developer','pref':'remote','bio':'Hello <b>'})
+        check('account starts with the registered classes',f"already had your {record.count('<li><b>')} classes" in made and 'CSIS330-01' in made and 'What can you do?' in made and 'Academic' in made)
+        steps=[post(new,'setup',{'step':'1','skills':'cpp,sql'}),post(new,'setup',{'step':'2','strengths':'organizing,problem solving'}),post(new,'setup',{'step':'3','projects':'3-5','past':'Built a club website'}),post(new,'setup',{'step':'4','slots':'sun','hours':'5-8'})]
+        check('profile setup asks five questions',all(q in h for q,h in zip(('How are you in a team?','Have you done projects before?','When are you free?','How do you like to work?'),steps)) and 'step 5 of 5' in steps[3])
+        check('setup refuses an answer outside the options','valid projects' in post(new,'setup',{'step':'3','projects':'lots'},400))
+        ready=post(new,'setup',{'step':'5','role':'developer','pref':'remote','bio':'Hello <b>'})
         check('new student sees ranked matches','Your profile is ready' in ready and '85%' in ready and '4 places open' in ready)
         check('registrar record cannot be used twice','Here is a new ID' in post(client(),'activate',{'record':key,'password':'made-up-99'},400))
         check('new account signs in again','Find your team, Maha' in post(client(),'login',{'account':uid,'password':'made-up-99'}))
+        mine=req(new,'/?page=profile')
+        check('profile keeps strengths, projects and hours',all(x in mine for x in ("value='organizing' checked","value='problem solving' checked","value='3-5' selected","value='5-8' selected",'Built a club website')))
+        majors=set();shared=True
+        for i in range(10):
+            rec=req(client(),'/signup');k=re.search(r"name='record' value='([^']+)'",rec).group(1);c=client();rec=post(c,'lookup',{'record':k,'name':'T'})
+            majors.add(re.search(r'<dt>Major</dt><dd>([^<]+)',rec).group(1));shared&='CSIS330-01' in rec
+        check('new records get varied majors, all share CSIS330-01',len(majors)>1 and shared)
         page=req(new,'/?page=team&team=1')
         check('team page explains the score','Why this team fits you' in page and 'You have everything they need: C++ and SQL.' in page and 'They also meet on Tuesday.' in page and '15 of 30 points' in page)
-        check('team page lists members and gaps',all(x in page for x in ('Omar','Yousef','Information Systems','covered by Yousef','still needed')))
+        check('team page lists members and gaps',all(x in page for x in ('Omar','Yousef','Information Systems','covered by Yousef','still needed','Leading a team','Team projects: 6 or more','Past project:</b> Led a five-person')))
         check('typed text is shown safely','Hello &lt;b&gt;' in req(new,'/?page=profile'))
         bad=post(a,'login',{'account':'U1005','password':'bad'},400)
         check('wrong password rejected and ID kept','Incorrect university ID or password' in bad and "value='U1005'" in bad)
@@ -114,7 +123,7 @@ with tempfile.TemporaryDirectory() as tmp:
         check('last place can be filled','Request accepted' in post(a,'approve',{'request':ids[-1]}))
         check('full team cannot accept more','Team is full' in post(a,'approve',{'request':ids[0]},400))
         check('full team is not listed',"'>Team Two</a></h3>" not in req(alya))
-        cancelled=client();post(cancelled,'guest');post(cancelled,'join',{'team':'1'});gid=re.search(r"name='request' value='(\d+)'",req(cancelled,'/?page=requests')).group(1);post(cancelled,'cancel',{'request':gid})
+        cancelled=client();k=re.search(r"name='record' value='([^']+)'",req(cancelled,'/signup')).group(1);post(cancelled,'lookup',{'record':k,'name':'Cy'});post(cancelled,'activate',{'record':k,'password':'made-up-99'});post(cancelled,'join',{'team':'1'});gid=re.search(r"name='request' value='(\d+)'",req(cancelled,'/?page=requests')).group(1);post(cancelled,'cancel',{'request':gid})
         check('cancelled request cannot be accepted','no longer pending' in post(leader,'approve',{'request':gid},400))
         check('invalid form token blocked','sign in again' in req(leader,'/action',{'action':'read','csrf':'wrong'},400))
         admin=client();check('administrator opens on the admin page','Manage users' in post(admin,'login',{'account':'ADMIN','password':'admin1234'}))
@@ -143,9 +152,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 'Windows PC':('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36','desktop')}
         for name,(agent,layout) in agents.items():
             page=req(client(),headers={'User-Agent':agent});check(f'{name} gets {layout} layout',f"data-layout='{layout}'" in page and f"<b id='device-name'>{name}</b>" in page)
-        g1,g2=client(),client()
-        check('guest signs in with one tap','Find your team, Guest 2' in post(g1,'guest') and 'Find your team, Guest 3' in post(g2,'guest'))
-        check('guest can request a team','Request submitted (pending)' in post(g1,'join',{'team':'1'}))
+        check('no guest option','Try it as a guest' not in req(client()) and 'sign in again' in req(client(),'/action',{'action':'guest'},400))
         check('other-site address refused locally','Use localhost' in req(client(),headers={'Host':'example.com'},expected=403))
         proc.terminate();proc.wait(timeout=10)
         # Hosted mode: outside addresses work, and the published sample passwords do not.
@@ -155,13 +162,13 @@ with tempfile.TemporaryDirectory() as tmp:
         for i in range(60):
             try:hosted=req(client(),headers=outside);break
             except (OSError,urllib.error.URLError):time.sleep(.35)
-        check('hosted site accepts its public address','Try it as a guest' in hosted)
+        check('hosted site accepts its public address','Create account' in hosted)
         check('hosted site hides sample logins','demo1234' not in hosted and 'admin1234' not in hosted)
         check('hosted site refuses published passwords',all('Incorrect university ID' in post(client(),'login',{'account':n,'password':w},400) for n,w in (('U1002','demo1234'),('ADMIN','admin1234'))))
         check('hosted site accepts private passwords','Find your team, Omar' in post(client(),'login',{'account':'U1002','password':'hosted-demo-1'}))
-        raw=client();raw.open(urllib.request.Request(base+'/action',b'action=guest',outside))
+        raw=client();raw.open(urllib.request.Request(base+'/action',b'action=login&account=U1002&password=hosted-demo-1',outside))
         check('hosted cookie is HTTPS-only',all(k.secure for h in raw.handlers if isinstance(h,urllib.request.HTTPCookieProcessor) for k in h.cookiejar))
-        check('other sites cannot post forms','Cross-site request rejected' in req(client(),'/action',{'action':'guest'},400,{**outside,'Origin':'https://evil.example'}))
+        check('other sites cannot post forms','Cross-site request rejected' in req(client(),'/action',{'action':'login'},400,{**outside,'Origin':'https://evil.example'}))
         print('ALL HTTP WORKFLOW TESTS PASSED',flush=True)
     finally:
         if proc.poll() is None:proc.terminate()

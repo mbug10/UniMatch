@@ -3,10 +3,13 @@ PASS sign-in warns against real passwords
 PASS registrar record found by university ID
 PASS short password rejected and record kept
 PASS account starts with the registered classes
-PASS profile setup asks for skills, days and style
+PASS profile setup asks five questions
+PASS setup refuses an answer outside the options
 PASS new student sees ranked matches
 PASS registrar record cannot be used twice
 PASS new account signs in again
+PASS profile keeps strengths, projects and hours
+PASS new records get varied majors, all share CSIS330-01
 PASS team page explains the score
 PASS team page lists members and gaps
 PASS typed text is shown safely
@@ -79,8 +82,7 @@ PASS iPhone gets phone layout
 PASS Android phone gets phone layout
 PASS Android tablet gets desktop layout
 PASS Windows PC gets desktop layout
-PASS guest signs in with one tap
-PASS guest can request a team
+PASS no guest option
 PASS other-site address refused locally
 PASS hosted site accepts its public address
 PASS hosted site hides sample logins
@@ -89,5 +91,5 @@ PASS hosted site accepts private passwords
 PASS hosted cookie is HTTPS-only
 PASS other sites cannot post forms
 ALL HTTP WORKFLOW TESTS PASSED
-Server output:
+UniMatch running at http://127.0.0.1:18766 — Ctrl+C to stop.
 

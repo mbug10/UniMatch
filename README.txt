@@ -42,7 +42,6 @@ The server reads the browser's User-Agent header. Phones get a bottom tab bar
 and large buttons; computers and tablets get the sidebar. The detected device
 is shown at the bottom of every page. web/app.js handles the two cases the
 server cannot see: iPads that identify as Macs, and narrow desktop windows.
-"Try it as a guest" gives each visitor a temporary student account.
 
 HOSTING (any service that builds a Dockerfile)
 Railway: New Project > Deploy from GitHub repo, then set two variables:
@@ -63,9 +62,16 @@ and uni_enrollments. They own a student's ID, name, major, year and classes.
 UniMatch reads them and never lets a student edit them.
 - Create account: the site hands out an invented ID, finds the registrar's
   record for it, and the student only adds a password. The classes are on the
-  profile as soon as it exists. Skills, free days, role and work style follow
-  in three short steps. Every tester is registered in CSIS330-01.
-- Try it as a guest: a ready-made temporary account, one tap.
+  profile as soon as it exists.
+- Each new record gets a random major (7 majors), year and 3 to 5 classes
+  from a pool of 15, to look like a real class. Every tester shares
+  CSIS330-01, the class being presented, so they can join the same teams.
+- Profile setup has five steps: technical and academic skills; strengths in
+  group projects; past university projects; free days and weekly hours;
+  role, work style and a short introduction.
+- Skills, free days, role and work style decide the score. Strengths, past
+  projects and hours are shown to team leaders and on team pages; they do
+  not change the score.
 There is no connection to any real university. In a real deployment the
 university's login and registration services would replace these tables.
 Never enter a real ID or password.
@@ -93,11 +99,11 @@ Email sign-in works too, for example u1001@uni.example.
 DEMONSTRATION
 1. Create account. Show the registrar record: ID, major, year and classes
    appear before the student has typed anything but a first name.
-2. Set a password, pick skills, free days, role and work style.
+2. Set a password and answer the five profile questions.
 3. The matches appear. Open Software Project: "Why this team fits you" shows
    the points and the reason for each factor, then the members and the gaps.
 4. Sign in as U1002 (Omar), open My teams > Open workspace and leave it on
-   the projector. Ask the audience to create accounts (or use a guest) and
+   the projector. Ask the audience to create accounts and
    request to join Software Project. Requests appear in ranked order.
 5. Accept the best match. That person's phone says so. The team holds 6
    people; 2 places are taken. Assign them a task.
