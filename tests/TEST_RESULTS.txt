@@ -17,16 +17,22 @@ PASS duplicate join blocked
 PASS request cancelled
 PASS cancelled request can be sent again
 PASS workspace access blocked before approval
-PASS other section hidden
+PASS other section sees only its own teams
 PASS cross-section join denied
 PASS section stays blocked after trying to switch into it
-PASS other course hidden
+PASS other course sees only its own teams
+PASS class with no teams shows the empty state
 PASS cross-course join denied
 PASS leader notified
+PASS applicants ranked by match score
 PASS student cannot approve own request
 PASS leader sees applicant university ID
+PASS live state is stable when nothing changes
 PASS leader accepts request
 PASS member workspace accessible
+PASS live state changes when a request is accepted
+PASS accepted request links to the workspace
+PASS live updates need sign-in
 PASS student notified of approval
 PASS notifications marked read
 PASS past deadline rejected
@@ -48,6 +54,7 @@ PASS full team cannot accept more
 PASS full team is not listed
 PASS cancelled request cannot be accepted
 PASS invalid form token blocked
+PASS administrator opens on the admin page
 PASS admin page
 PASS admin archives team
 PASS archived team hidden
@@ -72,6 +79,5 @@ PASS hosted site accepts private passwords
 PASS hosted cookie is HTTPS-only
 PASS other sites cannot post forms
 ALL HTTP WORKFLOW TESTS PASSED
-Server output:
 UniMatch running at http://127.0.0.1:18766 — Ctrl+C to stop.
 

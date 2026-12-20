@@ -45,3 +45,13 @@ nav svg,.slim{display:none}
 .chip b{display:block;margin-bottom:2px}
 .chip[aria-pressed=true]{background:#172342;color:white;border-color:#172342}
 .demo-note{background:#fff6dc;color:#5c4300;padding:12px;border-radius:10px;font-size:14px;margin:16px 0 0}
+
+/* Ranked applicants and live updates */
+.applicant{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:start}
+.applicant .tags{margin:10px 0}
+.applicant .score{text-align:right}
+[data-layout=phone] .applicant{grid-template-columns:minmax(0,1fr)}
+[data-layout=phone] .applicant .score{text-align:left}
+.toast{position:fixed;z-index:9;left:50%;bottom:24px;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);padding:14px 18px;border-radius:12px;background:#172342;color:white;font-weight:600;box-shadow:0 8px 30px #17234240}
+.toast button{margin:0 0 0 14px;background:white;color:#172342}
+[data-layout=phone] .toast{bottom:calc(92px + env(safe-area-inset-bottom))}

@@ -44,14 +44,17 @@ is shown at the bottom of every page. web/app.js handles the two cases the
 server cannot see: iPads that identify as Macs, and narrow desktop windows.
 "Try it as a guest" gives each visitor a temporary student account.
 
-HOSTING (Render, free plan)
-1. Put this folder in a GitHub repository.
-2. In Render choose New > Blueprint and pick the repository (render.yaml).
-3. Enter DEMO_PASSWORD (U1001 to U1005) and ADMIN_PASSWORD (ADMIN),
-   8+ characters each. The public passwords below do NOT work when hosted.
-- The free server sleeps after 15 minutes without visitors and takes about a
-  minute to wake. Open the site shortly before presenting.
-- Sleeping, restarting or redeploying resets all data to the sample accounts.
+HOSTING (any service that builds a Dockerfile)
+Railway: New Project > Deploy from GitHub repo, then set two variables:
+DEMO_PASSWORD (U1001 to U1012) and ADMIN_PASSWORD (ADMIN), 8+ characters
+each. The public passwords below do NOT work when hosted.
+Render: New > Blueprint reads render.yaml and asks for the same passwords.
+Restarting or redeploying resets all data to the sample accounts.
+
+LIVE UPDATES
+Open pages ask the server every 3 seconds whether anything they show has
+changed, and refresh themselves. A page someone is typing in is never
+replaced; it shows a Refresh button instead.
 
 UNIVERSITY SIGN-IN (SIMULATED)
 Students sign in with a university ID or email. Their name and registered
@@ -61,27 +64,32 @@ the first sign-in, and never lets students edit their name or classes. There
 is no connection to any real university. Never enter a real password.
 
 SAMPLE UNIVERSITY ACCOUNTS (local only; password demo1234)
-ID      Name    Registered classes
-U1001   Alya    CSIS330-01, CSIS320-01, MATH203-02  (100% match)
-U1002   Omar    CSIS330-01, MATH203-02              (team leader)
-U1003   Sara    CSIS330-02, CSIS320-01              (other section)
-U1004   Noor    CSIS405-01, MATH203-01              (other course)
-U1005   Layla   CSIS330-01, CSIS405-01              (never signed in)
+ID      Name     Registered classes
+U1001   Alya     CSIS330-01, CSIS320-01, MATH203-02  (100% match)
+U1002   Omar     CSIS330-01, MATH203-02     (leads Software Project)
+U1003   Sara     CSIS330-02, CSIS320-01     (other section)
+U1004   Noor     CSIS405-01, MATH203-01     (other course, one empty class)
+U1005   Layla    CSIS330-01, CSIS405-01     (never signed in)
+U1006   Yousef   CSIS330-01, CSIS320-01     (member of Software Project)
+U1007   Dana     CSIS330-01, MATH203-02     (waiting for Omar, 65%)
+U1008   Khaled   CSIS330-01, CSIS405-01     (waiting for Omar, 15%)
+U1009   Hessa, U1010 Reem, U1011 Faisal, U1012 Mariam  (lead other teams)
 ADMIN   Administrator, password admin1234
 Email sign-in works too, for example u1001@uni.example.
 
 DEMONSTRATION
 1. Sign in as U1005 (Layla). Her profile is created from her university
    record and her classes are already there. Add skills and save.
-2. Sign in as U1001 (Alya). Choose a class under My classes; the teams change.
-   In CSIS330-01, request to join Software Project.
-3. Sign in as U1002 (Omar), click My teams > Open workspace.
-   Accept or reject Alya's application. Accepted students become members.
-4. Assign a task to Alya with a deadline. Sign in as Alya again to view
-   the workspace, change task status and review notifications.
-5. Try U1003 (Sara) or U1004 (Noor) to see that other sections and courses
-   cannot find or join the team.
-6. ADMIN can disable/enable students and archive/restore teams.
+2. Sign in as U1002 (Omar), open My teams > Open workspace and leave it on
+   the projector. Two applicants are ranked by match score.
+3. The audience opens the site, taps "Try it as a guest" and requests to join
+   Software Project. Each request appears in Omar's ranking within seconds.
+4. Accept the best match. That person's phone says so, and My requests now
+   links to the team workspace. The team holds 6 people; 2 places are taken.
+5. Assign the new member a task. It reaches their phone; they can update it.
+6. Sign in as U1003 (Sara): same course, other section, so she sees a
+   different team. U1004 (Noor) has a class with no teams.
+7. ADMIN can disable/enable students and archive/restore teams.
 
 IMPLEMENTATION
 src/UniMatch.java : Java HTTP server, password hashing, sessions, forms,
@@ -91,7 +99,7 @@ src/engine.cpp    : C++17 matching algorithm AND SQLite database bridge.
                    database request while the server runs.
 src/schema.sql    : SQLite relational database schema.
 web/style.css     : dashboard style matching the prior report.
-web/app.js        : live team search/filter and layout corrections.
+web/app.js        : team search, live updates and layout corrections.
 Dockerfile        : builds and runs the app on a web host.
 render.yaml       : settings for hosting on Render.
 UniMatch.jar      : compiled Java application (Java 17 class target).
