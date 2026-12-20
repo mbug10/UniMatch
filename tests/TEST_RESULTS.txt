@@ -89,5 +89,5 @@ PASS hosted site accepts private passwords
 PASS hosted cookie is HTTPS-only
 PASS other sites cannot post forms
 ALL HTTP WORKFLOW TESTS PASSED
-UniMatch running at http://127.0.0.1:18766 — Ctrl+C to stop.
+Server output:
 
