@@ -1,0 +1,13 @@
+# Render blueprint: New > Blueprint, pick this repository, then type the two passwords when asked.
+services:
+  - type: web
+    name: unimatch
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /healthz
+    envVars:
+      - key: DEMO_PASSWORD   # sample students U1001 to U1005 (8+ characters)
+        sync: false
+      - key: ADMIN_PASSWORD  # ADMIN (8+ characters)
+        sync: false

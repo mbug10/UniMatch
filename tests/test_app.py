@@ -1,0 +1,145 @@
+"""Run from project root with Python 3; starts isolated server and exercises HTTP forms."""
+import datetime, urllib.request, urllib.parse, urllib.error, http.cookiejar, subprocess, time, tempfile, pathlib, shutil, re, os, sys
+root=pathlib.Path(__file__).resolve().parents[1]
+with tempfile.TemporaryDirectory() as tmp:
+    dst=pathlib.Path(tmp)
+    for d in ('src','web','bin'): shutil.copytree(root/d,dst/d)
+    proc=subprocess.Popen(['java','-jar',str(root/'UniMatch.jar'),'18766'],cwd=dst,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+    base='http://127.0.0.1:18766'
+    def client():return urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    def req(c,path='/',data=None,expected=200,headers={}):
+        try:
+            r=c.open(urllib.request.Request(base+path, None if data is None else urllib.parse.urlencode(data).encode(),headers),timeout=15)
+            status=r.status; body=r.read().decode()
+        except urllib.error.HTTPError as e: status=e.code;body=e.read().decode()
+        assert status==expected,(status,expected,body[:200]);return body
+    def post(c,action,fields=None,expected=200):
+        data={'action':action,**(fields or {})}
+        if action not in ('login','guest','register'):
+            token=re.search(r"name='csrf' value='([^']+)'",req(c)).group(1);data['csrf']=token
+        return req(c,'/action',data,expected)
+    def check(name,claim):assert claim,name; print('PASS',name,flush=True)
+    try:
+        a=client();future=(datetime.date.today()+datetime.timedelta(days=14)).isoformat()
+        for i in range(60):
+            try:req(a);break
+            except (OSError,urllib.error.URLError):time.sleep(.35)
+        else:raise RuntimeError('Server failed to start')
+        check('sign-in form asks for university account','University ID or email' in req(a))
+        check('sign-in warns against real passwords','Never enter your real university password' in req(a))
+        check('self-registration is gone','Create your account' not in req(a,'/register') and 'sign in again' in post(a,'register',{},400))
+        bad=post(a,'login',{'account':'U1005','password':'bad'},400)
+        check('wrong password rejected and ID kept','Incorrect university ID or password' in bad and "value='U1005'" in bad)
+        first=post(a,'login',{'account':'U1005','password':'demo1234'})
+        check('first sign-in creates profile from university record','Welcome, Layla' in first and 'u1005@uni.example' in first and 'CSIS330-01 Software Engineering' in first and 'CSIS405-01 Computer Networks' in first)
+        check('official name cannot be edited',"name='name'" not in first)
+        mail=client();check('email sign-in works','Find your team, Omar' in post(mail,'login',{'account':'U1002@UNI.example','password':'demo1234'}))
+        post(a,'profile',{'skills':'cpp','slots':'sun','role':'developer','pref':'remote'})
+        check('weighted partial match 65%','65%' in req(a))
+        check('edit profile','Profile saved' in post(a,'profile',{'skills':'cpp,sql','slots':'sun,tue','role':'developer','pref':'remote'}))
+        d=req(a);check('full match 100% with four factors','100%' in d and 'skills 40/40 · schedule 30/30 · role 20/20 · preferences 10/10' in d)
+        check('switching class changes the teams shown','No eligible teams' in post(a,'class',{'class':'CSIS405-01'}) and 'Software Project' in post(a,'class',{'class':'CSIS330-01'}))
+        check('cannot switch to an unregistered class','not registered in that class' in post(a,'class',{'class':'CSIS330-02'},400))
+        check('cannot create a team in an unregistered class','not registered in that class' in post(a,'create',{'class':'MATH203-02','title':'X','description':'X','role':'x','pref':'x','capacity':'3'},400))
+        check('unauthorized admin access','Administrator access required' in req(a,'/?page=admin',expected=400))
+        check('join request persisted','Request submitted (pending)' in post(a,'join',{'team':'1'}))
+        check('duplicate join blocked','Request already exists' in post(a,'join',{'team':'1'},400))
+        own=re.search(r"name='request' value='(\d+)'",req(a,'/?page=requests')).group(1)
+        check('request cancelled','Request cancelled' in post(a,'cancel',{'request':own}))
+        check('cancelled request can be sent again','Request again' in req(a) and 'Request submitted (pending)' in post(a,'join',{'team':'1'}))
+        check('workspace access blocked before approval','not available' in req(a,'/?page=workspace&team=1',expected=400))
+        other=client();post(other,'login',{'account':'U1003','password':'demo1234'})
+        check('other section hidden','No eligible teams' in req(other))
+        check('cross-section join denied','not eligible' in post(other,'join',{'team':'1'},400))
+        check('section stays blocked after trying to switch into it','not registered' in post(other,'class',{'class':'CSIS330-01'},400) and 'not eligible' in post(other,'join',{'team':'1'},400))
+        noor=client();post(noor,'login',{'account':'U1004','password':'demo1234'})
+        check('other course hidden','No eligible teams' in req(noor))
+        check('cross-course join denied','not eligible' in post(noor,'join',{'team':'1'},400))
+        leader=client();post(leader,'login',{'account':'U1002','password':'demo1234'})
+        check('leader notified','requested to join' in req(leader,'/?page=notifications'))
+        w=req(leader,'/?page=workspace&team=1');rid=re.search(r"name='request' value='(\d+)'",w).group(1)
+        check('student cannot approve own request','Only this team' in post(a,'approve',{'request':rid},400))
+        post(a,'class',{'class':'CSIS405-01'})
+        check('leader sees applicant university ID','U1005' in w)
+        check('leader accepts request','Request accepted' in post(leader,'approve',{'request':rid}))
+        check('member workspace accessible','Team members' in req(a,'/?page=workspace&team=1'))
+        check('student notified of approval','was accepted' in req(a,'/?page=notifications'))
+        check('notifications marked read','New</span>' not in post(a,'read'))
+        assignee=re.search(r"<option value='(\d+)'>Layla",req(leader,'/?page=workspace&team=1')).group(1)
+        check('past deadline rejected','cannot be in the past' in post(leader,'task',{'team':'1','title':'Too late','due':'2020-01-01','assignee':assignee},400))
+        check('invalid deadline rejected','Invalid deadline' in post(leader,'task',{'team':'1','title':'Bad','due':'2027-02-31','assignee':assignee},400))
+        check('member cannot assign tasks','Only the leader' in post(a,'task',{'team':'1','title':'Nope','due':future,'assignee':assignee},400))
+        check('leader assigns task and deadline','Task assigned' in post(leader,'task',{'team':'1','title':'Write report','due':future,'assignee':assignee}))
+        taskid=re.search(r"name='task' value='(\d+)'",req(a,'/?page=workspace&team=1')).group(1)
+        check('assigned member notified','New task: Write report' in req(a,'/?page=notifications'))
+        check('member updates task','Task updated' in post(a,'taskstatus',{'task':taskid,'status':'Done'}))
+        check('task status persisted','Done' in req(leader,'/?page=workspace&team=1'))
+        check('student creates team','Team created' in post(a,'create',{'class':'CSIS330-01','title':'Team Two','description':'New project','skills':'cpp','slots':'sun','role':'developer','pref':'remote','capacity':'2'}))
+        check('team capacity limits enforced',all('between 2 and 10' in post(a,'create',{'class':'CSIS330-01','title':'X','description':'X','role':'x','pref':'x','capacity':n},400) for n in ('1','11')))
+        alya=client();post(alya,'login',{'account':'U1001','password':'demo1234'})
+        check('created team discoverable','Team Two' in req(alya))
+        post(alya,'join',{'team':'2'})
+        rid2=re.search(r"name='request' value='(\d+)'",req(a,'/?page=workspace&team=2')).group(1)
+        check('leader rejects request','Request rejected' in post(a,'reject',{'request':rid2}))
+        check('rejected request visible','rejected' in req(alya,'/?page=requests'))
+        check('student notified of rejection','was rejected' in req(alya,'/?page=notifications'))
+        check('rejected request can be sent again','Request submitted (pending)' in post(alya,'join',{'team':'2'}))
+        omar=client();post(omar,'login',{'account':'U1002','password':'demo1234'});post(omar,'join',{'team':'2'})
+        ids=re.findall(r"name='request' value='(\d+)'",req(a,'/?page=workspace&team=2'));ids=sorted(set(ids),key=int)
+        check('last place can be filled','Request accepted' in post(a,'approve',{'request':ids[-1]}))
+        check('full team cannot accept more','Team is full' in post(a,'approve',{'request':ids[0]},400))
+        check('full team is not listed',"<h3 style='margin-top:15px'>Team Two</h3>" not in req(alya))
+        cancelled=client();post(cancelled,'guest');post(cancelled,'join',{'team':'1'});gid=re.search(r"name='request' value='(\d+)'",req(cancelled,'/?page=requests')).group(1);post(cancelled,'cancel',{'request':gid})
+        check('cancelled request cannot be accepted','no longer pending' in post(leader,'approve',{'request':gid},400))
+        check('invalid form token blocked','sign in again' in req(leader,'/action',{'action':'read','csrf':'wrong'},400))
+        admin=client();post(admin,'login',{'account':'ADMIN','password':'admin1234'})
+        check('admin page','Manage users' in req(admin,'/?page=admin'))
+        check('admin archives team','Team status updated' in post(admin,'toggleteam',{'team':'2'}))
+        check('archived team hidden','Team Two' not in req(omar,'/?page=teams'))
+        check('admin restores team','Team status updated' in post(admin,'toggleteam',{'team':'2'}) and 'Team Two' in req(omar,'/?page=teams'))
+        check('admin disables user','User status updated' in post(admin,'toggleuser',{'user':assignee}))
+        check('disabled session revoked','Sign in with university account' in req(a))
+        check('disabled account cannot sign in','disabled' in post(client(),'login',{'account':'U1005','password':'demo1234'},400))
+        post(admin,'toggleuser',{'user':assignee});again=post(client(),'login',{'account':'U1005','password':'demo1234'})
+        check('enabled account signs in to its existing profile','Find your team, Layla' in again)
+        check('logout','Sign in with university account' in post(alya,'logout'))
+        # Restart server in same directory to verify durable SQLite state.
+        proc.terminate();proc.wait(timeout=10)
+        proc=subprocess.Popen(['java','-jar',str(root/'UniMatch.jar'),'18766'],cwd=dst,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+        for i in range(60):
+            try:req(leader);break
+            except (OSError,urllib.error.URLError):time.sleep(.35)
+        post(leader,'login',{'account':'U1002','password':'demo1234'})
+        check('data survives server restart','Write report' in req(leader,'/?page=workspace&team=1'))
+        # Device detection: the same address serves a different layout to phones.
+        agents={'iPhone':('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1','phone'),
+                'Android phone':('Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36','phone'),
+                'Android tablet':('Mozilla/5.0 (Linux; Android 15; SM-X700) AppleWebKit/537.36 Chrome/140.0 Safari/537.36','desktop'),
+                'Windows PC':('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36','desktop')}
+        for name,(agent,layout) in agents.items():
+            page=req(client(),headers={'User-Agent':agent});check(f'{name} gets {layout} layout',f"data-layout='{layout}'" in page and f"<b id='device-name'>{name}</b>" in page)
+        g1,g2=client(),client()
+        check('guest signs in with one tap','Find your team, Guest 2' in post(g1,'guest') and 'Find your team, Guest 3' in post(g2,'guest'))
+        check('guest can request a team','Request submitted (pending)' in post(g1,'join',{'team':'1'}))
+        check('other-site address refused locally','Use localhost' in req(client(),headers={'Host':'example.com'},expected=403))
+        proc.terminate();proc.wait(timeout=10)
+        # Hosted mode: outside addresses work, and the published sample passwords do not.
+        (dst/'data'/'unimatch.db').unlink()
+        proc=subprocess.Popen(['java','-jar',str(root/'UniMatch.jar')],cwd=dst,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env={**os.environ,'UNIMATCH_PUBLIC':'1','PORT':'18766','DEMO_PASSWORD':'hosted-demo-1','ADMIN_PASSWORD':'hosted-admin-1'})
+        outside={'Host':'unimatch.example.com','Origin':'https://unimatch.example.com','X-Forwarded-Proto':'https'}
+        for i in range(60):
+            try:hosted=req(client(),headers=outside);break
+            except (OSError,urllib.error.URLError):time.sleep(.35)
+        check('hosted site accepts its public address','Try it as a guest' in hosted)
+        check('hosted site hides sample logins','demo1234' not in hosted and 'admin1234' not in hosted)
+        check('hosted site refuses published passwords',all('Incorrect university ID' in post(client(),'login',{'account':n,'password':w},400) for n,w in (('U1002','demo1234'),('ADMIN','admin1234'))))
+        check('hosted site accepts private passwords','Find your team, Omar' in post(client(),'login',{'account':'U1002','password':'hosted-demo-1'}))
+        raw=client();raw.open(urllib.request.Request(base+'/action',b'action=guest',outside))
+        check('hosted cookie is HTTPS-only',all(k.secure for h in raw.handlers if isinstance(h,urllib.request.HTTPCookieProcessor) for k in h.cookiejar))
+        check('other sites cannot post forms','Cross-site request rejected' in req(client(),'/action',{'action':'guest'},400,{**outside,'Origin':'https://evil.example'}))
+        print('ALL HTTP WORKFLOW TESTS PASSED',flush=True)
+    finally:
+        if proc.poll() is None:proc.terminate()
+        try:out=proc.communicate(timeout=5)[0]
+        except subprocess.TimeoutExpired:proc.kill();out=proc.communicate()[0]
+        print('Server output:',out,flush=True)

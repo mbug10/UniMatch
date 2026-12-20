@@ -1,0 +1,7 @@
+data
+classes
+tools
+bin
+tests
+*.jar
+.git

@@ -1,0 +1,77 @@
+PASS sign-in form asks for university account
+PASS sign-in warns against real passwords
+PASS self-registration is gone
+PASS wrong password rejected and ID kept
+PASS first sign-in creates profile from university record
+PASS official name cannot be edited
+PASS email sign-in works
+PASS weighted partial match 65%
+PASS edit profile
+PASS full match 100% with four factors
+PASS switching class changes the teams shown
+PASS cannot switch to an unregistered class
+PASS cannot create a team in an unregistered class
+PASS unauthorized admin access
+PASS join request persisted
+PASS duplicate join blocked
+PASS request cancelled
+PASS cancelled request can be sent again
+PASS workspace access blocked before approval
+PASS other section hidden
+PASS cross-section join denied
+PASS section stays blocked after trying to switch into it
+PASS other course hidden
+PASS cross-course join denied
+PASS leader notified
+PASS student cannot approve own request
+PASS leader sees applicant university ID
+PASS leader accepts request
+PASS member workspace accessible
+PASS student notified of approval
+PASS notifications marked read
+PASS past deadline rejected
+PASS invalid deadline rejected
+PASS member cannot assign tasks
+PASS leader assigns task and deadline
+PASS assigned member notified
+PASS member updates task
+PASS task status persisted
+PASS student creates team
+PASS team capacity limits enforced
+PASS created team discoverable
+PASS leader rejects request
+PASS rejected request visible
+PASS student notified of rejection
+PASS rejected request can be sent again
+PASS last place can be filled
+PASS full team cannot accept more
+PASS full team is not listed
+PASS cancelled request cannot be accepted
+PASS invalid form token blocked
+PASS admin page
+PASS admin archives team
+PASS archived team hidden
+PASS admin restores team
+PASS admin disables user
+PASS disabled session revoked
+PASS disabled account cannot sign in
+PASS enabled account signs in to its existing profile
+PASS logout
+PASS data survives server restart
+PASS iPhone gets phone layout
+PASS Android phone gets phone layout
+PASS Android tablet gets desktop layout
+PASS Windows PC gets desktop layout
+PASS guest signs in with one tap
+PASS guest can request a team
+PASS other-site address refused locally
+PASS hosted site accepts its public address
+PASS hosted site hides sample logins
+PASS hosted site refuses published passwords
+PASS hosted site accepts private passwords
+PASS hosted cookie is HTTPS-only
+PASS other sites cannot post forms
+ALL HTTP WORKFLOW TESTS PASSED
+Server output:
+UniMatch running at http://127.0.0.1:18766 — Ctrl+C to stop.
+
