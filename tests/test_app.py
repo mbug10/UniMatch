@@ -4,7 +4,7 @@ root=pathlib.Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as tmp:
     dst=pathlib.Path(tmp)
     for d in ('src','web','bin'): shutil.copytree(root/d,dst/d)
-    proc=subprocess.Popen(['java','-jar',str(root/'UniMatch.jar'),'18766'],cwd=dst,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+    proc=subprocess.Popen(['java','-jar',str(root/'UniMatch.jar'),'18766'],cwd=dst,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env={**os.environ,'UNIMATCH_SIMULATE':'0'})
     base='http://127.0.0.1:18766'
     def client():return urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     def req(c,path='/',data=None,expected=200,headers={}):
@@ -139,7 +139,7 @@ with tempfile.TemporaryDirectory() as tmp:
         check('logout','Sign in with university account' in post(alya,'logout'))
         # Restart server in same directory to verify durable SQLite state.
         proc.terminate();proc.wait(timeout=10)
-        proc=subprocess.Popen(['java','-jar',str(root/'UniMatch.jar'),'18766'],cwd=dst,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+        proc=subprocess.Popen(['java','-jar',str(root/'UniMatch.jar'),'18766'],cwd=dst,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env={**os.environ,'UNIMATCH_SIMULATE':'0'})
         for i in range(60):
             try:req(leader);break
             except (OSError,urllib.error.URLError):time.sleep(.35)
@@ -157,7 +157,7 @@ with tempfile.TemporaryDirectory() as tmp:
         proc.terminate();proc.wait(timeout=10)
         # Hosted mode: outside addresses work, and the published sample passwords do not.
         (dst/'data'/'unimatch.db').unlink()
-        proc=subprocess.Popen(['java','-jar',str(root/'UniMatch.jar')],cwd=dst,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env={**os.environ,'UNIMATCH_PUBLIC':'1','PORT':'18766','DEMO_PASSWORD':'hosted-demo-1','ADMIN_PASSWORD':'hosted-admin-1'})
+        proc=subprocess.Popen(['java','-jar',str(root/'UniMatch.jar')],cwd=dst,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env={**os.environ,'UNIMATCH_SIMULATE':'0','UNIMATCH_PUBLIC':'1','PORT':'18766','DEMO_PASSWORD':'hosted-demo-1','ADMIN_PASSWORD':'hosted-admin-1'})
         outside={'Host':'unimatch.example.com','Origin':'https://unimatch.example.com','X-Forwarded-Proto':'https'}
         for i in range(60):
             try:hosted=req(client(),headers=outside);break
@@ -169,6 +169,47 @@ with tempfile.TemporaryDirectory() as tmp:
         raw=client();raw.open(urllib.request.Request(base+'/action',b'action=login&account=U1002&password=hosted-demo-1',outside))
         check('hosted cookie is HTTPS-only',all(k.secure for h in raw.handlers if isinstance(h,urllib.request.HTTPCookieProcessor) for k in h.cookiejar))
         check('other sites cannot post forms','Cross-site request rejected' in req(client(),'/action',{'action':'login'},400,{**outside,'Origin':'https://evil.example'}))
+        # Simulated classmates: sample leaders answer requests, and a new team hears from classmates.
+        proc.terminate();proc.wait(timeout=10);(dst/'data'/'unimatch.db').unlink()
+        proc=subprocess.Popen(['java','-jar',str(root/'UniMatch.jar'),'18766'],cwd=dst,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env={**os.environ,'UNIMATCH_SIM_SECONDS':'1'})
+        for i in range(60):
+            try:req(client());break
+            except (OSError,urllib.error.URLError):time.sleep(.35)
+        def account(name):
+            c=client();k=re.search(r"name='record' value='([^']+)'",req(c,'/signup')).group(1);post(c,'lookup',{'record':k,'name':name});post(c,'activate',{'record':k,'password':'made-up-99'})
+            for step,fields in ((1,{'skills':'cpp,sql'}),(2,{'strengths':'organizing'}),(3,{'projects':'1-2','past':''}),(4,{'slots':'sun,tue','hours':'5-8'}),(5,{'role':'developer','pref':'remote','bio':''})):post(c,'setup',{'step':str(step),**fields})
+            return c
+        def wait(c,path,text,seconds=8):
+            end=time.time()+seconds
+            while time.time()<end:
+                page=req(c,path)
+                if text in page:return page
+                time.sleep(.3)
+            return req(c,path)
+        sim=account('Sami')
+        sent=post(sim,'join',{'team':'1'})
+        check('request to a sample team says the leader answers soon','usually answers within a few seconds' in sent and 'pending' in sent)
+        check('sample leader accepts after a few seconds','accepted' in wait(sim,'/?page=requests','accepted'))
+        check('acceptance arrives as a notification',"You&#39;re in! Omar accepted your request for Software Project" in req(sim,'/?page=notifications'))
+        check('accepted team appears in My teams','Software Project' in req(sim,'/?page=teams'))
+        check('team card shows the new member','3 of 6 members' in req(sim,'/?page=team&team=1') and 'Sami' in req(sim,'/?page=team&team=1'))
+        omar=client();post(omar,'login',{'account':'U1002','password':'demo1234'});second=account('Tala')
+        check('signed-in leader is never answered for','usually answers' not in post(second,'join',{'team':'1'}))
+        time.sleep(2.5);check('request waits for the real leader','pending' in req(second,'/?page=requests'))
+        post(omar,'logout');check('when the real leader signs out, waiting requests are answered','accepted' in wait(second,'/?page=requests','accepted'))
+        made=post(sim,'create',{'class':'CSIS330-01','title':'Study Buddy','description':'Match study partners','skills':'cpp,sql','slots':'sun,tue','role':'developer','pref':'remote','capacity':'4'})
+        check('new team says classmates will ask to join','will start asking to join' in made)
+        tid=re.search(r'Study Buddy',made) and re.search(r"name='team' value='(\d+)'|team=(\d+)",made)
+        alerts=wait(sim,'/?page=notifications','requested to join Study Buddy')
+        check('leader is notified of a classmate request','requested to join Study Buddy' in alerts)
+        mine=wait(sim,'/?page=teams','Study Buddy');wid=re.search(r"page=workspace&team=(\d+)'>Open workspace</a></div></div>(?!.*Study Buddy)",mine)
+        wid=re.findall(r"<h3>([^<]+)</h3>.*?page=workspace&team=(\d+)",mine);wid=[t for n,t in wid if n=='Study Buddy'][0]
+        time.sleep(2.5);ws=req(sim,f'/?page=workspace&team={wid}');rids=re.findall(r"name='request' value='(\d+)'",ws)
+        check('two classmates apply, ranked',len(set(rids))==2 and ws.count('Past project') + ws.count('Team projects')>=2)
+        post(sim,'approve',{'request':rids[0]})
+        check('accepting a classmate updates the team card','2 of 4 members' in req(sim,f'/?page=team&team={wid}'))
+        post(sim,'reject',{'request':rids[-1]})
+        check('rejecting a classmate leaves the team unchanged','2 of 4 members' in req(sim,f'/?page=team&team={wid}') and len(set(re.findall(r"name='request' value='(\d+)'",req(sim,f'/?page=workspace&team={wid}'))))==0)
         print('ALL HTTP WORKFLOW TESTS PASSED',flush=True)
     finally:
         if proc.poll() is None:proc.terminate()

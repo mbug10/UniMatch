@@ -90,6 +90,18 @@ PASS hosted site refuses published passwords
 PASS hosted site accepts private passwords
 PASS hosted cookie is HTTPS-only
 PASS other sites cannot post forms
+PASS request to a sample team says the leader answers soon
+PASS sample leader accepts after a few seconds
+PASS acceptance arrives as a notification
+PASS accepted team appears in My teams
+PASS team card shows the new member
+PASS signed-in leader is never answered for
+PASS request waits for the real leader
+PASS when the real leader signs out, waiting requests are answered
+PASS new team says classmates will ask to join
+PASS leader is notified of a classmate request
+PASS two classmates apply, ranked
+PASS accepting a classmate updates the team card
+PASS rejecting a classmate leaves the team unchanged
 ALL HTTP WORKFLOW TESTS PASSED
-Server output:
 

@@ -444,7 +444,7 @@ public class UniMatch {
    int id=activate(k,pass);records.remove(val(f,"record"));startSession(x,sid,id);return message("/?page=setup","Account created. Your ID is "+k.uid+". The registrar already had your "+k.classes.size()+" classes.");
   }
   require(u!=null&&sid.equals(val(f,"csrf")),"Please sign in again.");
-  if(act.equals("logout")){sessions.remove(sid);x.getResponseHeaders().add("Set-Cookie","UM=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");return "/";}
+  if(act.equals("logout")){sessions.remove(sid);if(SIMULATE&&u[1].matches("U10[0-9][0-9]"))for(var r:rows("SELECT r.team,r.student FROM requests r JOIN teams t ON t.id=r.team WHERE t.leader="+uid+" AND r.status='pending' ORDER BY r.id"))leaderAnswers(num(r[0]),num(r[1]));x.getResponseHeaders().add("Set-Cookie","UM=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");return "/";}
   synchronized(WRITE){return change(act,f,u,uid);}
  }
  // Everything that changes data runs one at a time, so two people cannot take the last place in a team.
@@ -463,10 +463,14 @@ public class UniMatch {
     String[] c=val(f,"class").split("-",2);require(c.length==2&&inClass(u,c[0],c[1])!=null,"You are not registered in that class.");
     int cap=num(val(f,"capacity"));require(cap>=2&&cap<=10,"Capacity must be between 2 and 10.");
     String[] values={field(f,"title",60),field(f,"description",200),c[0],c[1],list(f,"skills"),list(f,"slots"),field(f,"role",100),field(f,"pref",100),optional(f,"meets",100)};
-    sql("BEGIN;INSERT INTO teams(title,description,course,section,skills,slots,role,pref,meets,leader,capacity) VALUES("+String.join(",",Arrays.stream(values).map(UniMatch::lit).toList())+","+uid+","+cap+");INSERT INTO members VALUES(last_insert_rowid(),"+uid+");COMMIT;");return message("/?page=teams","Team created.");}
+    sql("BEGIN;INSERT INTO teams(title,description,course,section,skills,slots,role,pref,meets,leader,capacity) VALUES("+String.join(",",Arrays.stream(values).map(UniMatch::lit).toList())+","+uid+","+cap+");INSERT INTO members VALUES(last_insert_rowid(),"+uid+");COMMIT;");int made=num(one("SELECT max(id) FROM teams WHERE leader="+uid)[0]);
+    if(SIMULATE){classmateApplies(made,true);classmateApplies(made,false);return message("/?page=workspace&team="+made,"Team created. Classmates in this class will start asking to join in a few seconds.");}
+    return message("/?page=teams","Team created.");}
    case "join":{
     int tid=num(val(f,"team"));var t=team(tid);require(t!=null&&t[11].equals("1")&&eligible(u,t)!=null&&!member(uid,tid),"Team is not eligible.");require(count("SELECT count(*) FROM members WHERE team="+tid)<num(t[10]),"Team is full.");var old=one("SELECT id,status FROM requests WHERE team="+tid+" AND student="+uid);require(old==null||reopenable(old[1]),"Request already exists.");
-    sql("BEGIN;"+(old==null?"INSERT INTO requests(team,student,status) VALUES("+tid+","+uid+",'pending');":"UPDATE requests SET status='pending' WHERE id="+old[0]+";")+"INSERT INTO notifications(student,message) VALUES("+t[9]+","+lit(u[2]+" requested to join "+t[1]) +");COMMIT;");return message("/","Request submitted (pending).");}
+    sql("BEGIN;"+(old==null?"INSERT INTO requests(team,student,status) VALUES("+tid+","+uid+",'pending');":"UPDATE requests SET status='pending' WHERE id="+old[0]+";")+"INSERT INTO notifications(student,message) VALUES("+t[9]+","+lit(u[2]+" requested to join "+t[1]) +");COMMIT;");
+    if(sampleLeader(t)){leaderAnswers(tid,uid);return message("/?page=requests","Request submitted (pending). "+user(num(t[9]))[2]+" usually answers within a few seconds.");}
+    return message("/","Request submitted (pending).");}
    case "cancel":{
     int rid=num(val(f,"request"));require(one("SELECT id FROM requests WHERE id="+rid+" AND student="+uid+" AND status='pending'")!=null,"Request cannot be cancelled.");sql("UPDATE requests SET status='cancelled' WHERE id="+rid);return message("/?page=requests","Request cancelled.");}
    case "approve":case "reject":{
@@ -487,6 +491,46 @@ public class UniMatch {
    case "toggleteam":require(isAdmin(u),"Administrator access required.");sql("UPDATE teams SET active=1-active WHERE id="+num(val(f,"team")));return message("/?page=admin","Team status updated.");
    default:throw new IllegalArgumentException("Unknown action.");
   }
+ }
+
+ // --- Simulated classmates. The audience is too small to fill a class, so the demo plays the other side of each request:
+ // a sample team's leader answers a join request after a few seconds, and a student who starts a team soon hears from classmates.
+ // A sample leader who is signed in for real (Omar, during the live demo) is never answered for.
+ static final boolean SIMULATE=!"0".equals(System.getenv("UNIMATCH_SIMULATE"));
+ static final long SIM_MS=1000L*Long.parseLong(Optional.ofNullable(System.getenv("UNIMATCH_SIM_SECONDS")).orElse("6"));
+ static final java.util.concurrent.ScheduledExecutorService SIM=java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"classmates");t.setDaemon(true);return t;});
+ static void later(long ms,java.util.concurrent.Callable<?> job){if(SIMULATE)SIM.schedule(()->{try{synchronized(WRITE){job.call();}}catch(Exception e){e.printStackTrace();}},ms,java.util.concurrent.TimeUnit.MILLISECONDS);}
+ static boolean sampleLeader(String[] t)throws Exception{String[] l=one("SELECT username FROM users WHERE id="+t[9]);return SIMULATE&&l!=null&&l[0].matches("U10[0-9][0-9]")&&!sessions.containsValue(num(t[9]));}
+ static void leaderAnswers(int tid,int student){
+  later(SIM_MS,()->{
+   var t=team(tid);if(t==null||!t[11].equals("1")||!sampleLeader(t))return null;
+   var r=one("SELECT id FROM requests WHERE team="+tid+" AND student="+student+" AND status='pending'");if(r==null)return null;
+   var a=user(student);if(a==null||!a[10].equals("1")||eligible(a,t)==null)return null;
+   boolean room=count("SELECT count(*) FROM members WHERE team="+tid)<num(t[10]);String leader=user(num(t[9]))[2];
+   sql("BEGIN;UPDATE requests SET status="+lit(room?"accepted":"rejected")+" WHERE id="+r[0]+";"+(room?"INSERT INTO members VALUES("+tid+","+student+");":"")
+    +"INSERT INTO notifications(student,message) VALUES("+student+","+lit(room?"You're in! "+leader+" accepted your request for "+t[1]+".":"Your request for "+t[1]+" was rejected: the team filled up. Try another team.")+");COMMIT;");
+   return null;});
+ }
+ static final String[] FIRST={"Hamad","Fatma","Abdullah","Shahad","Yaqoub","Maryam","Talal","Ghadeer","Nasser","Dalal","Hussain","Aisha","Mishari","Rawan","Saud","Noura"};
+ static final String[] PAST={"Built a small budgeting app for a class and wrote its tests.","Ran the survey and wrote the findings for a marketing project.","Designed the screens for a club's event app.","Set up the database for a library booking project.","Presented our final project to a panel of instructors.","Kept the team's schedule and meeting notes for a semester project."};
+ static String some(String[] pool,int min,int max){var x=new ArrayList<>(List.of(pool));Collections.shuffle(x,RANDOM);return String.join(",",x.subList(0,Math.min(x.size(),min+RANDOM.nextInt(max-min+1))));}
+ // A classmate in the team's class asks to join. The first one fits the team well; the next is a weaker fit, so the ranking shows.
+ static void classmateApplies(int tid,boolean strong){
+  later(SIM_MS*(strong?1:2)+RANDOM.nextInt(2000),()->{
+   var t=team(tid);if(t==null||!t[11].equals("1")||count("SELECT count(*) FROM members WHERE team="+tid)>=num(t[10]))return null;
+   String uid;do uid="U"+(2000+RANDOM.nextInt(8000));while(taken(uid));
+   var used=new HashSet<String>();for(var n:rows("SELECT u.name FROM requests r JOIN users u ON u.id=r.student WHERE r.team="+tid))used.add(n[0]);
+   String name;do name=pick(FIRST);while(used.contains(name)&&used.size()<FIRST.length);
+   var needs=new ArrayList<>(tokens(t[5]));Collections.shuffle(needs,RANDOM);var days=new ArrayList<>(tokens(t[6]));
+   var skills=new LinkedHashSet<String>(strong?needs:needs.subList(0,Math.min(1,needs.size())));if(!strong||skills.isEmpty())skills.add(pick(SKILLS));if(!strong)skills.add(pick(ACADEMIC));
+   var slots=new LinkedHashSet<String>(strong?days:days.subList(0,Math.min(1,days.size())));slots.add(pick(DAYS));
+   String major=MAJORS.entrySet().stream().filter(e->List.of(e.getValue()).contains(t[3]+"-"+t[4])).map(Map.Entry::getKey).findFirst().orElse(pick(MAJORS.keySet().toArray(String[]::new)));
+   String role=strong?t[7]:pick(ROLES),pref=strong?t[8]:pick(PREFS);
+   sql("BEGIN;"+uniAccount(uid,name,major,pick("Sophomore","Junior","Senior"),"!classmate:"+tok(),false)+enroll(uid,t[3]+"-"+t[4])
+    +addUser(uid,name,t[3]+"-"+t[4],String.join(",",skills),String.join(",",slots),role,pref,strong?"Saw your team and it lines up with my skills and free days.":"Still looking for a team in this class.",false)
+    +extras(uid,some(STRENGTHS,2,3),strong?pick("3-5","6+"):pick("none","1-2"),strong?pick(PAST):"","5-8")
+    +"INSERT INTO requests(team,student,status) VALUES("+tid+","+idOf(uid)+",'pending');INSERT INTO notifications(student,message) VALUES("+t[9]+","+lit(name+" requested to join "+t[1])+");COMMIT;");
+   return null;});
  }
  static void handle(HttpExchange x)throws IOException{
   String path=x.getRequestURI().getPath(),sid=cookie(x);Map<String,String> q=parse(Optional.ofNullable(x.getRequestURI().getRawQuery()).orElse(""));String[] u=null;String act="";Map<String,String> f=Map.of();

@@ -72,6 +72,16 @@ UniMatch reads them and never lets a student edit them.
 - Skills, free days, role and work style decide the score. Strengths, past
   projects and hours are shown to team leaders and on team pages; they do
   not change the score.
+SIMULATED CLASSMATES
+An audience is too small to fill a class, so the demo plays the other side:
+- A request to a sample team is answered by its leader after about 6 seconds
+  (accepted if there is room; rejected if the team has filled up). If someone
+  is signed in as that leader (Omar, during the live demo), the site waits for
+  the real person. When that person signs out, the waiting requests are answered.
+- A student who creates a team gets two requests from simulated classmates in
+  the same class within about 15 seconds, one strong fit and one weaker, to
+  accept or reject.
+- UNIMATCH_SIMULATE=0 turns this off; UNIMATCH_SIM_SECONDS changes the delay.
 There is no connection to any real university. In a real deployment the
 university's login and registration services would replace these tables.
 Never enter a real ID or password.
