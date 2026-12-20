@@ -19,5 +19,5 @@ COPY web ./web
 USER unimatch
 ENV UNIMATCH_PUBLIC=1 PORT=10000
 EXPOSE 10000
-# These settings suit a very small server (tested at 0.1 CPU and 512 MB).
-CMD ["java", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xmx256m", "-jar", "UniMatch.jar"]
+# The full JIT compiler stays on: it makes password hashing many times faster, which matters when a whole class signs up.
+CMD ["java", "-XX:+UseSerialGC", "-Xmx256m", "-jar", "UniMatch.jar"]

@@ -46,9 +46,10 @@ server cannot see: iPads that identify as Macs, and narrow desktop windows.
 
 HOSTING (any service that builds a Dockerfile)
 Railway: New Project > Deploy from GitHub repo, then set two variables:
-DEMO_PASSWORD (U1001 to U1012) and ADMIN_PASSWORD (ADMIN), 8+ characters
+DEMO_PASSWORD (U1001 to U1015) and ADMIN_PASSWORD (ADMIN), 8+ characters
 each. The public passwords below do NOT work when hosted.
 Render: New > Blueprint reads render.yaml and asks for the same passwords.
+Its free server has a tenth of a CPU, so sign-up is slow for a whole class.
 Restarting or redeploying resets all data to the sample accounts.
 
 LIVE UPDATES
@@ -56,12 +57,23 @@ Open pages ask the server every 3 seconds whether anything they show has
 changed, and refresh themselves. A page someone is typing in is never
 replaced; it shows a Refresh button instead.
 
-UNIVERSITY SIGN-IN (SIMULATED)
-Students sign in with a university ID or email. Their name and registered
-classes are read from three tables that stand in for the university system:
-uni_accounts, uni_courses and uni_enrollments. UniMatch creates a profile at
-the first sign-in, and never lets students edit their name or classes. There
-is no connection to any real university. Never enter a real password.
+THE REGISTRAR (SIMULATED)
+Three tables stand in for the university system: uni_accounts, uni_courses
+and uni_enrollments. They own a student's ID, name, major, year and classes.
+UniMatch reads them and never lets a student edit them.
+- Create account: the site hands out an invented ID, finds the registrar's
+  record for it, and the student only adds a password. The classes are on the
+  profile as soon as it exists. Skills, free days, role and work style follow
+  in three short steps. Every tester is registered in CSIS330-01.
+- Try it as a guest: a ready-made temporary account, one tap.
+There is no connection to any real university. In a real deployment the
+university's login and registration services would replace these tables.
+Never enter a real ID or password.
+
+HOW A SCORE IS EXPLAINED
+src/engine.cpp sets the points: skills 40, schedule 30, role 20, work style
+10. src/UniMatch.java compares the same lists to write the reasons shown on
+team cards, team pages and the leader's applicant ranking.
 
 SAMPLE UNIVERSITY ACCOUNTS (local only; password demo1234)
 ID      Name     Registered classes
@@ -73,23 +85,25 @@ U1005   Layla    CSIS330-01, CSIS405-01     (never signed in)
 U1006   Yousef   CSIS330-01, CSIS320-01     (member of Software Project)
 U1007   Dana     CSIS330-01, MATH203-02     (waiting for Omar, 65%)
 U1008   Khaled   CSIS330-01, CSIS405-01     (waiting for Omar, 15%)
-U1009   Hessa, U1010 Reem, U1011 Faisal, U1012 Mariam  (lead other teams)
+U1009 Hessa, U1010 Reem, U1011 Faisal, U1012 Mariam   (lead other teams)
+U1013 Bader, U1014 Lulwa, U1015 Zaid                  (team members)
 ADMIN   Administrator, password admin1234
 Email sign-in works too, for example u1001@uni.example.
 
 DEMONSTRATION
-1. Sign in as U1005 (Layla). Her profile is created from her university
-   record and her classes are already there. Add skills and save.
-2. Sign in as U1002 (Omar), open My teams > Open workspace and leave it on
-   the projector. Two applicants are ranked by match score.
-3. The audience opens the site, taps "Try it as a guest" and requests to join
-   Software Project. Each request appears in Omar's ranking within seconds.
-4. Accept the best match. That person's phone says so, and My requests now
-   links to the team workspace. The team holds 6 people; 2 places are taken.
-5. Assign the new member a task. It reaches their phone; they can update it.
-6. Sign in as U1003 (Sara): same course, other section, so she sees a
-   different team. U1004 (Noor) has a class with no teams.
-7. ADMIN can disable/enable students and archive/restore teams.
+1. Create account. Show the registrar record: ID, major, year and classes
+   appear before the student has typed anything but a first name.
+2. Set a password, pick skills, free days, role and work style.
+3. The matches appear. Open Software Project: "Why this team fits you" shows
+   the points and the reason for each factor, then the members and the gaps.
+4. Sign in as U1002 (Omar), open My teams > Open workspace and leave it on
+   the projector. Ask the audience to create accounts (or use a guest) and
+   request to join Software Project. Requests appear in ranked order.
+5. Accept the best match. That person's phone says so. The team holds 6
+   people; 2 places are taken. Assign them a task.
+6. Sign in as U1003 (Sara): same course, other section, different teams.
+   U1004 (Noor) has a class with no teams yet.
+7. ADMIN sees totals, disables/enables students, archives/restores teams.
 
 IMPLEMENTATION
 src/UniMatch.java : Java HTTP server, password hashing, sessions, forms,

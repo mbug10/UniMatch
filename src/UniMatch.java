@@ -16,7 +16,9 @@ public class UniMatch {
  static final Map<String,Integer> sessions=new java.util.concurrent.ConcurrentHashMap<>();
  // Public mode (UNIMATCH_PUBLIC=1) is for a hosted server: it accepts outside visitors and hides the sample logins.
  static final boolean PUBLIC="1".equals(System.getenv("UNIMATCH_PUBLIC"));
- static final int MAX_GUESTS=500;
+ static final int MAX_GUESTS=500,MAX_TESTERS=500;
+ static final String TEAM="id,title,description,course,section,skills,slots,role,pref,leader,capacity,active,meets";
+ static final String[] SKILLS={"cpp","java","python","sql","figma","css","testing","writing","presenting","research"},DAYS={"sun","mon","tue","wed","thu","fri","sat"},ROLES={"developer","designer","tester","writer","project lead"},PREFS={"remote","on campus"};
  static final Object WRITE=new Object();
  static final String[] P={"course","section","skills","slots","role","pref"};
  static Process engine;static BufferedReader engineOut;static Writer engineIn;
@@ -44,13 +46,18 @@ public class UniMatch {
  static int count(String q)throws Exception{return num(one(q)[0]);}
  static String esc(String s){return s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&#39;");}
  static String tok(){byte[] b=new byte[32];RANDOM.nextBytes(b);return HexFormat.of().formatHex(b);}
+ // Password hashing is slow on purpose. Two at a time leaves room for everyone who is just browsing.
+ static final java.util.concurrent.Semaphore HASHING=new java.util.concurrent.Semaphore(2,true);
  static String hash(String pass,String salt)throws Exception{
+  HASHING.acquire();try{return pbkdf2(pass,salt);}finally{HASHING.release();}
+ }
+ static String pbkdf2(String pass,String salt)throws Exception{
   byte[] v=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(new PBEKeySpec(pass.toCharArray(),HexFormat.of().parseHex(salt),120000,256)).getEncoded();return salt+":"+HexFormat.of().formatHex(v);
  }
  static String password(String p)throws Exception{return hash(p,tok());}
  static boolean valid(String p,String h)throws Exception{return MessageDigest.isEqual(hash(p,h.split(":")[0]).getBytes(StandardCharsets.UTF_8),h.getBytes(StandardCharsets.UTF_8));}
- static String[] user(int id)throws Exception{return one("SELECT id,username,name,course,section,skills,slots,role,pref,admin,active FROM users WHERE id="+id);}
- static String[] team(int id)throws Exception{return one("SELECT id,title,description,course,section,skills,slots,role,pref,leader,capacity,active FROM teams WHERE id="+id);}
+ static String[] user(int id)throws Exception{return one("SELECT id,username,name,course,section,skills,slots,role,pref,admin,active,bio FROM users WHERE id="+id);}
+ static String[] team(int id)throws Exception{return one("SELECT "+TEAM+" FROM teams WHERE id="+id);}
  static boolean member(int u,int t)throws Exception{return count("SELECT count(*) FROM members WHERE team="+t+" AND student="+u)>0;}
  static double[] score(String[] u,String[] t)throws Exception{
   StringBuilder request=new StringBuilder("score");for(int i=3;i<=8;i++)request.append(' ').append(hex(u[i]));for(int i=3;i<=8;i++)request.append(' ').append(hex(t[i]));
@@ -61,12 +68,13 @@ public class UniMatch {
  static void require(boolean ok,String msg){if(!ok)throw new IllegalArgumentException(msg);}
  static String val(Map<String,String> f,String k){return f.getOrDefault(k,"").trim();}
  static String field(Map<String,String> f,String k,int max){String x=val(f,k);require(!x.isBlank()&&x.length()<=max,"Please enter a valid "+k+".");return x;}
+ static String list(Map<String,String> f,String k){String x=String.join(",",tokens(val(f,k)));require(x.length()<=160,k+" is too long.");return x;}
  static String optional(Map<String,String> f,String k,int max){String x=val(f,k);require(x.length()<=max,k+" is too long.");return x;}
  static void notifyUser(int uid,String message)throws Exception{sql("INSERT INTO notifications(student,message) VALUES("+uid+","+lit(message)+")");}
 
  // --- Simulated university system (uni_ tables). It owns identity and class registration; UniMatch only reads it.
  static String values(String... v){return String.join(",",Arrays.stream(v).map(UniMatch::lit).toList());}
- static String uniAccount(String uid,String name,String hashedPassword,boolean staff){return "INSERT INTO uni_accounts(uid,email,name,password,staff) VALUES("+values(uid,uid.toLowerCase(Locale.ROOT)+"@uni.example",name,hashedPassword)+","+(staff?1:0)+");";}
+ static String uniAccount(String uid,String name,String major,String year,String hashedPassword,boolean staff){return "INSERT INTO uni_accounts(uid,email,name,major,year,password,staff) VALUES("+values(uid,uid.toLowerCase(Locale.ROOT)+"@uni.example",name,major,year,hashedPassword)+","+(staff?1:0)+");";}
  static String enroll(String uid,String... classes){StringBuilder q=new StringBuilder();for(String c:classes)q.append("INSERT INTO uni_enrollments VALUES("+values(uid,c.split("-")[0],c.split("-")[1])+");");return q.toString();}
  static List<String[]> classes(String uid)throws Exception{return rows("SELECT e.course,e.section,c.title FROM uni_enrollments e JOIN uni_courses c ON c.course=e.course AND c.section=e.section WHERE e.uid="+lit(uid)+" ORDER BY e.rowid");}
  // The student as seen in one class, or null if the university has no registration for them there.
@@ -76,15 +84,15 @@ public class UniMatch {
  }
  static double[] eligible(String[] u,String[] t)throws Exception{String[] v=inClass(u,t[3],t[4]);return v==null?null:score(v,t);}
  // --- UniMatch profiles: skills and preferences, linked to the university account by its ID.
- static String addUser(String uid,String name,String classCode,String skills,String slots,String role,String pref,boolean admin){
-  String[] c=classCode.split("-");return "INSERT INTO users(username,name,course,section,skills,slots,role,pref,admin) VALUES("+values(uid,name,c[0],c[1],skills,slots,role,pref)+","+(admin?1:0)+");";
+ static String addUser(String uid,String name,String classCode,String skills,String slots,String role,String pref,String bio,boolean admin){
+  String[] c=classCode.split("-");return "INSERT INTO users(username,name,course,section,skills,slots,role,pref,bio,admin) VALUES("+values(uid,name,c[0],c[1],skills,slots,role,pref,bio)+","+(admin?1:0)+");";
  }
  // Runs at every sign-in: creates the profile the first time, then keeps name and current class in step with the university.
  static boolean sync(String uid,String name,boolean staff)throws Exception{
   synchronized(WRITE){
    var list=classes(uid);require(staff||!list.isEmpty(),"The university has no registered classes for this account.");String first=staff?"ADMIN-00":list.get(0)[0]+"-"+list.get(0)[1];
    String[] row=one("SELECT id,course,section FROM users WHERE username="+lit(uid));
-   if(row==null){sql(addUser(uid,name,first,"","","developer","remote",staff));return true;}
+   if(row==null){sql(addUser(uid,name,first,"","","developer","remote","",staff));return true;}
    boolean current=staff||list.stream().anyMatch(c->c[0].equals(row[1])&&c[1].equals(row[2]));
    sql("UPDATE users SET name="+lit(name)+(current?"":",course="+lit(first.split("-")[0])+",section="+lit(first.split("-")[1]))+" WHERE id="+row[0]);return false;
   }
@@ -95,48 +103,52 @@ public class UniMatch {
   v=tok().substring(0,12);System.out.println(variable+" is not set (8+ characters). Using a random one for this run: "+v);return v;
  }
  // --- Sample data for the demonstration. All people are invented.
- static String person(String uid,String name,String hashed,String classes,String skills,String slots,String role,String pref){
-  String[] c=classes.split(" ");return uniAccount(uid,name,hashed,false)+enroll(uid,c)+addUser(uid,name,c[0],skills,slots,role,pref,false);
+ static String person(String uid,String name,String major,String year,String hashed,String classes,String skills,String slots,String role,String pref,String bio){
+  String[] c=classes.split(" ");return uniAccount(uid,name,major,year,hashed,false)+enroll(uid,c)+addUser(uid,name,c[0],skills,slots,role,pref,bio,false);
  }
  static String idOf(String uid){return "(SELECT id FROM users WHERE username='"+uid+"')";}
  // The first uid is the leader; the rest are members.
- static String sampleTeam(String title,String description,String classCode,String skills,String slots,String role,String pref,int capacity,String... uids){
-  String[] c=classCode.split("-");StringBuilder q=new StringBuilder("INSERT INTO teams(title,description,course,section,skills,slots,role,pref,leader,capacity) VALUES("+values(title,description,c[0],c[1],skills,slots,role,pref)+","+idOf(uids[0])+","+capacity+");");
+ static String sampleTeam(String title,String description,String meets,String classCode,String skills,String slots,String role,String pref,int capacity,String... uids){
+  String[] c=classCode.split("-");StringBuilder q=new StringBuilder("INSERT INTO teams(title,description,meets,course,section,skills,slots,role,pref,leader,capacity) VALUES("+values(title,description,meets,c[0],c[1],skills,slots,role,pref)+","+idOf(uids[0])+","+capacity+");");
   for(String uid:uids)q.append("INSERT INTO members VALUES((SELECT max(id) FROM teams),"+idOf(uid)+");");return q.toString();
  }
  static String sampleTask(String title,int dueInDays,String uid,String status){return "INSERT INTO tasks(team,title,due,assignee,status) VALUES(1,"+values(title,java.time.LocalDate.now().plusDays(dueInDays).toString())+","+idOf(uid)+","+lit(status)+");";}
  static String sampleRequest(String uid,String name){return "INSERT INTO requests(team,student,status) VALUES(1,"+idOf(uid)+",'pending');INSERT INTO notifications(student,message) VALUES("+idOf("U1002")+","+lit(name+" requested to join Software Project")+");";}
  static void init()throws Exception{
   Files.createDirectories(ROOT.resolve("data"));
-  if(count("SELECT count(*) FROM pragma_table_info('users') WHERE name='password'")>0){ // data from the version before university sign-in
+  if(count("SELECT count(*) FROM pragma_table_info('users')")>0&&count("SELECT count(*) FROM pragma_table_info('users') WHERE name='bio'")==0){ // data from an older version of the site
    engine.destroy();engine.waitFor();engine=null;Files.move(Path.of(DB),Path.of(DB+".old"),StandardCopyOption.REPLACE_EXISTING);System.out.println("Older data was moved to data/unimatch.db.old.");
   }
   sql(Files.readString(ROOT.resolve("src/schema.sql")));
   if(count("SELECT count(*) FROM users")==0){
    String demo=password(secret("DEMO_PASSWORD","demo1234")),adminPass=password(secret("ADMIN_PASSWORD","admin1234"));
    StringBuilder q=new StringBuilder("BEGIN;");
-   for(String c:new String[]{"CSIS330-01-Software Engineering","CSIS330-02-Software Engineering","CSIS320-01-Theory of Languages","CSIS405-01-Computer Networks","MATH203-01-Calculus III","MATH203-02-Calculus III"})q.append("INSERT INTO uni_courses VALUES("+values(c.split("-"))+");");
-   q.append(person("U1001","Alya",demo,"CSIS330-01 CSIS320-01 MATH203-02","cpp,sql","sun,tue","developer","remote"));
-   q.append(person("U1002","Omar",demo,"CSIS330-01 MATH203-02","figma","sun,tue","designer","remote"));
-   q.append(person("U1003","Sara",demo,"CSIS330-02 CSIS320-01","cpp","sun,tue","developer","remote"));
-   q.append(person("U1004","Noor",demo,"CSIS405-01 MATH203-01","cpp","sun,tue","developer","remote"));
-   q.append(uniAccount("U1005","Layla",demo,false)+enroll("U1005","CSIS330-01","CSIS405-01")); // has never opened UniMatch: shows first sign-in
-   q.append(person("U1006","Yousef",demo,"CSIS330-01 CSIS320-01","cpp,sql","sun,tue","developer","remote"));
-   q.append(person("U1007","Dana",demo,"CSIS330-01 MATH203-02","sql","sun,wed","developer","remote"));
-   q.append(person("U1008","Khaled",demo,"CSIS330-01 CSIS405-01","python","tue,thu","tester","on campus"));
-   q.append(person("U1009","Hessa",demo,"CSIS330-01 CSIS320-01","python,sql","mon,wed","developer","on campus"));
-   q.append(person("U1010","Reem",demo,"CSIS330-01 MATH203-02","java,figma","tue,thu","designer","on campus"));
-   q.append(person("U1011","Faisal",demo,"CSIS330-01 CSIS320-01","figma,css","sun,tue","designer","remote"));
-   q.append(person("U1012","Mariam",demo,"CSIS330-02 CSIS405-01","java,css","sun,thu","developer","on campus"));
-   q.append(uniAccount("ADMIN","Administrator",adminPass,true)+addUser("ADMIN","Administrator","ADMIN-00","","","administrator","",true));
-   q.append(sampleTeam("Software Project","Build a software engineering project together.","CSIS330-01","cpp,sql","sun,tue","developer","remote",6,"U1002","U1006"));
-   q.append(sampleTeam("Campus Events App","One place for student club events and sign-ups.","CSIS330-01","python,sql","mon,wed","tester","on campus",4,"U1009"));
-   q.append(sampleTeam("Study Buddy","Find someone to revise with before an exam.","CSIS330-01","java,sql","tue,thu","developer","on campus",4,"U1010"));
-   q.append(sampleTeam("Library Seat Finder","See free library seats before you walk over.","CSIS330-01","figma,css","sun,tue","designer","remote",5,"U1011"));
-   q.append(sampleTeam("Clinic Booking","Book a campus clinic appointment online.","CSIS330-02","java,css","sun,thu","tester","on campus",4,"U1012"));
-   q.append(sampleTeam("Mini Compiler","Write a small language and its parser.","CSIS320-01","cpp,java","mon,wed","developer","on campus",3,"U1009"));
-   q.append(sampleTeam("Calculus Project Group","Model a real problem with multivariable calculus.","MATH203-02","python","sun,tue","tester","remote",4,"U1010"));
-   q.append(sampleTeam("Network Monitor","Show which campus access points are busy.","CSIS405-01","cpp,python","tue,thu","developer","remote",4,"U1012"));
+   for(String c:new String[]{"CSIS330-01-Software Engineering","CSIS330-02-Software Engineering","CSIS320-01-Theory of Languages","CSIS405-01-Computer Networks","MATH203-01-Calculus III","MATH203-02-Calculus III","ENGL102-01-Academic Writing","BUSN201-01-Principles of Marketing"})q.append("INSERT INTO uni_courses VALUES("+values(c.split("-"))+");");
+   String cs="Computer Science",is="Information Systems",gd="Graphic Design",j="Junior",n="Senior";
+   q.append(person("U1001","Alya",cs,j,demo,"CSIS330-01 CSIS320-01 MATH203-02","cpp,sql","sun,tue","developer","remote","I like building the parts nobody sees. Happiest with a clear task list."));
+   q.append(person("U1002","Omar",is,n,demo,"CSIS330-01 MATH203-02","figma,presenting","sun,tue","designer","remote","I keep the team organised and look after the design and the final talk."));
+   q.append(person("U1003","Sara",cs,j,demo,"CSIS330-02 CSIS320-01","cpp","sun,tue","developer","remote","Second project course. I prefer small, regular meetings."));
+   q.append(person("U1004","Noor",cs,n,demo,"CSIS405-01 MATH203-01","cpp","sun,tue","developer","remote","Interested in networks and security."));
+   q.append(uniAccount("U1005","Layla",cs,j,demo,false)+enroll("U1005","CSIS330-01","CSIS405-01")); // has never opened UniMatch: shows first sign-in
+   q.append(person("U1006","Yousef",cs,n,demo,"CSIS330-01 CSIS320-01","cpp,testing","sun,tue","developer","remote","C++ is my strongest language. I test as I go."));
+   q.append(person("U1007","Dana",is,j,demo,"CSIS330-01 MATH203-02","sql,research","sun,wed","developer","remote","Good with databases and writing up decisions."));
+   q.append(person("U1008","Khaled",cs,j,demo,"CSIS330-01 CSIS405-01","python","tue,thu","tester","on campus","I find the bugs. Free most afternoons on campus."));
+   q.append(person("U1009","Hessa",cs,n,demo,"CSIS330-01 CSIS320-01","python,sql","mon,wed","developer","on campus","Student council member, so I know what events need."));
+   q.append(person("U1010","Reem",gd,j,demo,"CSIS330-01 MATH203-02","figma,presenting","tue,thu","designer","on campus","I turn rough ideas into screens people understand."));
+   q.append(person("U1011","Faisal",is,j,demo,"CSIS330-01 CSIS320-01","css,research","sun,tue","developer","remote","Front-end work and user interviews."));
+   q.append(person("U1012","Mariam",cs,n,demo,"CSIS330-02 CSIS405-01","java,css","sun,thu","developer","on campus","Comfortable leading and reviewing code."));
+   q.append(person("U1013","Bader",cs,j,demo,"CSIS330-01 MATH203-02","java,testing","tue,thu","developer","on campus","Android apps in my free time."));
+   q.append(person("U1014","Lulwa",is,n,demo,"CSIS330-01 CSIS320-01","writing,presenting","mon,wed","writer","on campus","I handle reports so the team can focus on building."));
+   q.append(person("U1015","Zaid",cs,j,demo,"CSIS330-02 CSIS405-01","python,sql","sun,thu","developer","on campus","I enjoy data and back-end work."));
+   q.append(uniAccount("ADMIN","Administrator","","",adminPass,true)+addUser("ADMIN","Administrator","ADMIN-00","","","administrator","","",true));
+   q.append(sampleTeam("Software Project","We are building a small tool that helps student clubs share equipment instead of buying it twice. The requirements are written and the database is next.","Sunday and Tuesday at 6 pm, online","CSIS330-01","cpp,sql","sun,tue","developer","remote",6,"U1002","U1006"));
+   q.append(sampleTeam("Campus Events App","One place to find club events and sign up for them. We already have three clubs willing to try it.","Monday and Wednesday after class, library","CSIS330-01","python,sql","mon,wed","tester","on campus",4,"U1009","U1014"));
+   q.append(sampleTeam("Study Buddy","Helps you find someone to revise with before an exam, matched by course and free time.","Tuesday and Thursday at 2 pm, student center","CSIS330-01","java,sql","tue,thu","developer","on campus",4,"U1010","U1013"));
+   q.append(sampleTeam("Library Seat Finder","Shows free library seats before you walk over. We need a designer to shape the map screen.","Sunday and Tuesday evenings, online","CSIS330-01","figma,css","sun,tue","designer","remote",5,"U1011"));
+   q.append(sampleTeam("Clinic Booking","Book a campus clinic appointment online instead of queuing.","Sunday and Thursday at noon, computer lab","CSIS330-02","java,css","sun,thu","tester","on campus",4,"U1012","U1015"));
+   q.append(sampleTeam("Mini Compiler","Design a small language, then write its parser and interpreter.","Monday and Wednesday at 4 pm, computer lab","CSIS320-01","cpp,java","mon,wed","developer","on campus",4,"U1009","U1014"));
+   q.append(sampleTeam("Calculus Project Group","Model a real problem with multivariable calculus and present the result.","Sunday and Tuesday at 8 pm, online","MATH203-02","python,presenting","sun,tue","writer","remote",4,"U1010","U1013"));
+   q.append(sampleTeam("Network Monitor","Shows which campus access points are busy, using sample data.","Tuesday and Thursday evenings, online","CSIS405-01","cpp,python","tue,thu","developer","remote",4,"U1012","U1015"));
    q.append(sampleTask("Write the requirements",0,"U1006","Done")+sampleTask("Design the database",2,"U1002","In progress")+sampleTask("Build the sign-in page",5,"U1006","To do"));
    q.append(sampleRequest("U1007","Dana")+sampleRequest("U1008","Khaled")+"COMMIT;");sql(q.toString());
   }
@@ -146,17 +158,52 @@ public class UniMatch {
  static int guest()throws Exception{
   synchronized(WRITE){
    int n=count("SELECT count(*) FROM uni_accounts WHERE uid LIKE 'G%'")+1;require(n<=MAX_GUESTS,"The demo is full.");String uid="G"+(1000+n),name="Guest "+n;
-   sql("BEGIN;"+uniAccount(uid,name,tok()+":"+tok(),false)+enroll(uid,"CSIS330-01","CSIS320-01","MATH203-02")+addUser(uid,name,"CSIS330-01",pick("cpp,sql","cpp","sql,java","figma,css","python,sql"),pick("sun,tue","sun","tue,thu","mon,wed"),pick("developer","designer","tester"),pick("remote","on campus"),false)+"COMMIT;");
+   sql("BEGIN;"+uniAccount(uid,name,"Undeclared","Visitor",tok()+":"+tok(),false)+enroll(uid,"CSIS330-01","CSIS320-01","MATH203-02")+addUser(uid,name,"CSIS330-01",pick("cpp,sql","cpp,testing","sql,java","figma,css","python,sql","java,presenting"),pick("sun,tue","sun,mon","tue,thu","mon,wed"),pick("developer","designer","tester"),pick("remote","on campus"),"Visiting during the demo.",false)+"COMMIT;");
    return num(one("SELECT id FROM users WHERE username="+lit(uid))[0]);
+  }
+ }
+ // --- Account creation. The registrar's record exists before the student arrives: the site looks it up by university ID and
+ // the student only adds a password. For the demo, the site hands out an invented ID and prepares a record for it.
+ static class Record{final String uid,major,year;final List<String> classes;String name;Record(String uid,String major,String year,List<String> classes){this.uid=uid;this.major=major;this.year=year;this.classes=classes;}}
+ static final Map<String,Record> records=Collections.synchronizedMap(new LinkedHashMap<>(){protected boolean removeEldestEntry(Map.Entry<String,Record> e){return size()>2000;}});
+ static String prepareRecord()throws Exception{
+  String uid;do uid="U"+(2000+RANDOM.nextInt(8000));while(taken(uid));
+  var extra=new ArrayList<>(List.of("CSIS320-01","CSIS405-01",pick("MATH203-01","MATH203-02"),"ENGL102-01","BUSN201-01"));Collections.shuffle(extra,RANDOM);
+  var classes=new ArrayList<String>();classes.add("CSIS330-01");classes.addAll(extra.subList(0,3)); // everyone shares one class, so testers can meet in the same teams
+  String token=tok();records.put(token,new Record(uid,pick("Computer Science","Information Systems","Computer Engineering"),pick("Sophomore","Junior","Senior"),classes));return token;
+ }
+ static boolean taken(String uid)throws Exception{synchronized(records){for(var x:records.values())if(x.uid.equals(uid))return true;}return count("SELECT count(*) FROM uni_accounts WHERE uid="+lit(uid))>0;}
+ static int activate(Record x,String pass)throws Exception{
+  String hashed=password(pass); // slow on purpose, so it runs outside the lock
+  synchronized(WRITE){
+   require(count("SELECT count(*) FROM uni_accounts WHERE uid="+lit(x.uid))==0,"This ID already has an account. Please sign in.");require(count("SELECT count(*) FROM uni_accounts WHERE uid LIKE 'U%'")<MAX_TESTERS,"The demo is full.");
+   sql("BEGIN;"+uniAccount(x.uid,x.name,x.major,x.year,hashed,false)+enroll(x.uid,x.classes.toArray(String[]::new))+addUser(x.uid,x.name,x.classes.get(0),"","","developer","remote","",false)+"COMMIT;");
+   return num(one("SELECT id FROM users WHERE username="+lit(x.uid))[0]);
   }
  }
  static String startSession(HttpExchange x,String old,int uid){
   String s=tok();sessions.remove(old);sessions.put(s,uid);
   x.getResponseHeaders().add("Set-Cookie","UM="+s+"; Path=/; HttpOnly; SameSite=Strict"+("https".equals(x.getRequestHeaders().getFirst("X-Forwarded-Proto"))?"; Secure":""));return "/";
  }
- static Map<String,String> parse(String body){Map<String,String> m=new HashMap<>();for(String pair:body.split("&")){String[] kv=pair.split("=",2);if(kv.length==2)m.put(URLDecoder.decode(kv[0],StandardCharsets.UTF_8),URLDecoder.decode(kv[1],StandardCharsets.UTF_8));}return m;}
+ static Map<String,String> parse(String body){Map<String,String> m=new HashMap<>();for(String pair:body.split("&")){String[] kv=pair.split("=",2);if(kv.length==2)m.merge(URLDecoder.decode(kv[0],StandardCharsets.UTF_8),URLDecoder.decode(kv[1],StandardCharsets.UTF_8),(a,b)->a+","+b);}return m;}
  static String cookie(HttpExchange x){String c=x.getRequestHeaders().getFirst("Cookie");if(c!=null)for(String a:c.split(";"))if(a.trim().startsWith("UM="))return a.trim().substring(3);return "";}
  static String input(String k,String label,String v,boolean required){return "<div><label for='"+k+"'>"+label+"</label><input id='"+k+"' name='"+k+"' value='"+esc(v)+"'"+(required?" required":"")+" maxlength='160'></div>";}
+ static String area(String k,String label,String v,boolean required){return "<div class='span2'><label for='"+k+"'>"+label+"</label><textarea id='"+k+"' name='"+k+"' rows='3'"+(required?" required":"")+" maxlength='200'>"+esc(v)+"</textarea></div>";}
+ static Set<String> tokens(String v){var out=new LinkedHashSet<String>();for(String x:v.split(","))if(!x.isBlank())out.add(x.trim().toLowerCase(Locale.ROOT));return out;}
+ static String pretty(String v){return switch(v){case "cpp"->"C++";case "sql"->"SQL";case "css"->"HTML & CSS";case "figma"->"Figma";case "sun"->"Sunday";case "mon"->"Monday";case "tue"->"Tuesday";case "wed"->"Wednesday";case "thu"->"Thursday";case "fri"->"Friday";case "sat"->"Saturday";default->v.isEmpty()?v:v.substring(0,1).toUpperCase(Locale.ROOT)+v.substring(1);};}
+ static String words(Collection<String> v){var x=v.stream().map(UniMatch::pretty).toList();return x.size()<2?String.join("",x):String.join(", ",x.subList(0,x.size()-1))+" and "+x.get(x.size()-1);}
+ static String label(String k,String text,String hint){return "<div class='span2'><span class='field'>"+text+"</span>"+(hint.isEmpty()?"":"<p class='muted small'>"+hint+"</p>");}
+ static String choices(String k,String[] options,Set<String> chosen){
+  StringBuilder b=new StringBuilder("<div class='choices' role='group'>");for(String o:options)b.append("<label class='choice'><input type='checkbox' name='"+k+"' value='"+o+"'"+(chosen.contains(o)?" checked":"")+"><span>"+esc(pretty(o))+"</span></label>");return b+"</div>";
+ }
+ static String skillPicker(String text,String hint,String value){
+  var other=tokens(value);other.removeAll(List.of(SKILLS));return label("skills",text,hint)+choices("skills",SKILLS,tokens(value))+"<label for='skills_more'>Anything else? (comma-separated)</label><input id='skills_more' name='skills' maxlength='80' value='"+esc(String.join(", ",other))+"'></div>";
+ }
+ static String dayPicker(String text,String hint,String value){return label("slots",text,hint)+choices("slots",DAYS,tokens(value))+"</div>";}
+ static String select(String k,String text,String[] options,String value){
+  var all=new LinkedHashSet<>(List.of(options));if(!value.isBlank())all.add(value);StringBuilder b=new StringBuilder("<div><label for='"+k+"'>"+text+"</label><select id='"+k+"' name='"+k+"'>");
+  for(String o:all)b.append("<option value='"+esc(o)+"'"+(o.equals(value)?" selected":"")+">"+esc(pretty(o))+"</option>");return b+"</select></div>";
+ }
  static String hidden(String k,String v){return "<input type='hidden' name='"+k+"' value='"+esc(v)+"'>";}
  static String form(String act,String session,String inner){return "<form method='post' action='/action'>"+hidden("action",act)+hidden("csrf",session)+inner+"</form>";}
  static String btn(String label){return "<button>"+esc(label)+"</button>";}
@@ -179,17 +226,26 @@ public class UniMatch {
  static String deviceLabel(){return "<span class='device'>Viewing on: <b id='device-name'>"+DEVICE.get().name()+"</b> · <span id='layout-name'>"+DEVICE.get().layout()+"</span> layout</span>";}
  static String brand(){return "<div class='brand'>Uni<span>Match.</span></div><small>Find your people.</small>";}
  static String notice(String msg,boolean error){return msg.isEmpty()?"":"<div class='notice "+(error?"error":"")+"' role='status'>"+esc(msg)+"</div>";}
+ static String steps(String... items){StringBuilder b=new StringBuilder("<ol class='steps'>");for(String i:items)b.append("<li>"+i+"</li>");return b+"</ol>";}
  static String auth(String msg,boolean error,String typed)throws IOException{
-  String guest=panel("Just looking?","<p class='muted'>Get a temporary student account that is already registered in three classes.</p>"+form("guest","",btn("Try it as a guest")));
-  String signIn=panel("Sign in",notice(msg,error)+"<p class='muted'>Use your university ID or email. Your name and classes load from course registration.</p>"+form("login","",input("account","University ID or email",typed,true)+"<label for='password'>Password</label><input id='password' type='password' name='password' required maxlength='128'>"+btn("Sign in with university account"))+"<p class='demo-note'><b>Demo:</b> university accounts here are simulated. Never enter your real university password.</p>");
-  String samples="<section class='profile'><h3>Sample university accounts</h3><p class='muted'>U1001 Alya · U1002 Omar (team leader) · U1003 Sara (other section) · U1004 Noor (other course) · U1005 Layla (first sign-in) · U1006 to U1012 other students. Password <b>demo1234</b>.</p><p class='muted'>Administrator: ADMIN / admin1234.</p></section>";
-  return head()+"<div class='auth'>"+brand()+(PUBLIC?guest+signIn:signIn+guest+samples)+"<footer>"+deviceLabel()+"</footer></div></body></html>";
+  String start=panel("New here?","<p class='muted'>Your university already has your classes. You only add what it doesn't know: your skills and when you're free.</p><a class='button block' href='/signup'>Create account</a>"+form("guest","","<button class='secondary block'>Try it as a guest</button>"));
+  String signIn=panel("Sign in",notice(msg,error)+form("login","",input("account","University ID or email",typed,true)+"<label for='password'>Password</label><input id='password' type='password' name='password' required maxlength='128'><button class='block'>Sign in with university account</button>")+"<p class='demo-note'><b>Demo:</b> university accounts here are simulated. Never enter your real university password.</p>");
+  String samples="<section class='profile'><h3>Sample university accounts</h3><p class='muted'>U1001 Alya · U1002 Omar (team leader) · U1003 Sara (other section) · U1004 Noor (other course) · U1005 Layla (first sign-in) · U1006 to U1015 other students. Password <b>demo1234</b>.</p><p class='muted'>Administrator: ADMIN / admin1234.</p></section>";
+  return head()+"<div class='landing'><div class='intro'>"+brand()+"<h1>Find a project team that fits you.</h1><p>UniMatch ranks the teams in your own classes by skills, free time, role and work style, and tells you why each one fits.</p></div><div class='doors'>"+(error||!typed.isEmpty()||!msg.isEmpty()?signIn+start:start+signIn)+(PUBLIC?"":samples)+"</div><div class='how'><h2>How it works</h2>"+steps("<b>Your classes are already here.</b> They come from course registration.","<b>Say what you bring.</b> Skills, free days, role and work style.","<b>See who fits.</b> Every score is explained, and the leader sees yours too.")+"<footer>"+deviceLabel()+"</footer></div></div></body></html>";
+ }
+ static String signup(String token,String msg)throws Exception{
+  Record x=records.get(token);if(x==null){token=prepareRecord();x=records.get(token);}
+  boolean found=x.name!=null;String body;
+  if(!found)body="<p class='progress'>Step 1 of 2</p><h1>Find your university record</h1>"+notice(msg,true)+"<p class='muted'>The registrar already has your details. We look them up with your university ID.</p>"+form("lookup","",hidden("record",token)+"<label for='uid'>University ID</label><input id='uid' value='"+x.uid+"' readonly aria-describedby='uid-note'><p id='uid-note' class='muted small'>Invented for this demo. Please don't use your real ID.</p>"+"<label for='name'>First name</label><input id='name' name='name' required maxlength='30' autocomplete='given-name'><p class='muted small'>The real registrar would already know this.</p><button class='block'>Find my record</button>");
+  else{StringBuilder c=new StringBuilder();for(String k:x.classes)c.append("<li><b>"+esc(k)+"</b>"+esc(one("SELECT title FROM uni_courses WHERE course="+lit(k.split("-")[0])+" AND section="+lit(k.split("-")[1]))[0])+"</li>");
+   body="<p class='progress'>Step 2 of 2</p><h1>We found you, "+esc(x.name)+".</h1>"+notice(msg,true)+"<div class='record'><div class='record-head'><span class='pill'>Registrar record</span></div><dl><div><dt>University ID</dt><dd>"+x.uid+"</dd></div><div><dt>Major</dt><dd>"+esc(x.major)+"</dd></div><div><dt>Year</dt><dd>"+esc(x.year)+"</dd></div></dl><h3>Registered classes</h3><ul class='enrolled'>"+c+"</ul></div><p class='muted'>You didn't type any of this. Choose a password and it becomes your account.</p>"+form("activate","",hidden("record",token)+"<label for='password'>Password</label><input id='password' type='password' name='password' required minlength='8' maxlength='128' autocomplete='new-password'><p class='muted small'>At least 8 characters. Make one up; don't reuse a real one.</p><button class='block'>Create my account</button>");}
+  return head()+"<div class='auth'>"+brand()+"<section class='profile'>"+body+"</section><p><a href='/'>Back to sign in</a></p><footer>"+deviceLabel()+"</footer></div></body></html>";
  }
  // A short fingerprint of what this person can see changing: their requests, requests to teams they lead, their teams' members
  // and tasks, the teams in the selected class, and notifications. app.js polls it and refreshes the page when it differs.
  static String[] live(String[] u)throws Exception{
   String id=u[0],mine="(SELECT team FROM members WHERE student="+id+")";
-  String[] r=one("SELECT coalesce((SELECT group_concat(id||status) FROM requests WHERE student="+id+" OR team IN (SELECT id FROM teams WHERE leader="+id+")),'')||'/'||(SELECT count(*) FROM members WHERE team IN "+mine+")||'/'||coalesce((SELECT group_concat(id||status||assignee) FROM tasks WHERE team IN "+mine+"),'')||'/'||(SELECT count(*)||'.'||total(active) FROM teams WHERE course="+lit(u[3])+" AND section="+lit(u[4])+")||'/'||(SELECT count(*)||'.'||total(seen) FROM notifications WHERE student="+id+"),"
+  String[] r=one("SELECT coalesce((SELECT group_concat(id||status) FROM requests WHERE student="+id+" OR team IN (SELECT id FROM teams WHERE leader="+id+")),'')||'/'||(SELECT count(*) FROM members WHERE team IN "+mine+")||'/'||coalesce((SELECT group_concat(id||status||assignee) FROM tasks WHERE team IN "+mine+"),'')||'/'||(SELECT count(*) FROM members JOIN teams ON teams.id=members.team WHERE course="+lit(u[3])+" AND section="+lit(u[4])+")||'/'||(SELECT count(*)||'.'||total(active) FROM teams WHERE course="+lit(u[3])+" AND section="+lit(u[4])+")||'/'||(SELECT count(*)||'.'||total(seen) FROM notifications WHERE student="+id+"),"
    +"coalesce((SELECT max(id) FROM notifications WHERE student="+id+" AND seen=0),0),coalesce((SELECT message FROM notifications WHERE student="+id+" AND seen=0 ORDER BY id DESC LIMIT 1),'')");
   return new String[]{Integer.toHexString(r[0].hashCode()),r[1],r[2]};
  }
@@ -209,20 +265,70 @@ public class UniMatch {
   for(var c:classes(u[1])){boolean on=c[0].equals(u[3])&&c[1].equals(u[4]);b.append(form("class",sid,hidden("class",c[0]+"-"+c[1])+"<button class='chip' aria-pressed='"+on+"'><b>"+esc(c[0]+"-"+c[1])+"</b>"+esc(c[2])+"</button>"));}
   return b+"</div>";
  }
- static String tags(String[] a){return "<div class='tags'><span>Skills: "+esc(a[5])+"</span><span>Availability: "+esc(a[6])+"</span><span>"+esc(a[8])+"</span></div>";}
+ static String tags(String[] a){StringBuilder b=new StringBuilder("<div class='tags'>");for(String k:tokens(a[5]))b.append("<span>"+esc(pretty(k))+"</span>");for(String k:tokens(a[6]))b.append("<span class='day'>"+esc(pretty(k))+"</span>");if(!a[8].isBlank())b.append("<span class='day'>"+esc(pretty(a[8]))+"</span>");return b+"</div>";}
+ static String avatar(String id,String name){return "<span class='avatar a"+num(id)%6+"' aria-hidden='true'>"+esc(name.isEmpty()?"?":name.substring(0,name.offsetByCodePoints(0,1)).toUpperCase(Locale.ROOT))+"</span>";}
+ static List<String[]> people(int tid)throws Exception{return rows("SELECT u.id,u.username,u.name,u.course,u.section,u.skills,u.slots,u.role,u.pref,a.major,a.year,u.bio FROM members m JOIN users u ON u.id=m.student JOIN uni_accounts a ON a.uid=u.username JOIN teams t ON t.id=m.team WHERE m.team="+tid+" AND u.active=1 ORDER BY u.id!=t.leader,u.id");}
+ static String roster(List<String[]> people,String leader){
+  StringBuilder b=new StringBuilder("<div class='people'>");for(var m:people)b.append("<div class='person'>"+avatar(m[0],m[2])+"<div><h3>"+esc(m[2])+(m[0].equals(leader)?" <span class='pill'>Leader</span>":"")+"</h3><p class='muted small'>"+esc(pretty(m[7]))+" · "+esc(m[9])+(m[10].isBlank()?"":" · "+esc(m[10]))+" · "+esc(m[1])+"</p>"+(m[11].isBlank()?"":"<p>"+esc(m[11])+"</p>")+tags(m)+"</div></div>");return b+"</div>";
+ }
+ // --- Why a team fits. The C++ engine sets the points; these sentences say where they came from.
+ record Reason(String name,String text,double got,double max){String level(){return got>=max?"ok":got>0?"part":"no";}double lost(){return max-got;}}
+ static String a(String noun){return ("aeiou".indexOf(Character.toLowerCase(noun.charAt(0)))>=0?"an ":"a ")+noun;}
+ static String style(String pref){return pref.equals("remote")?"working remotely":pref.equals("on campus")?"working on campus":pref;}
+ static List<Reason> reasons(String[] u,String[] t,double[] s){
+  var need=tokens(t[5]);var hit=tokens(t[5]);hit.retainAll(tokens(u[5]));var miss=tokens(t[5]);miss.removeAll(hit);
+  var days=tokens(t[6]);var both=tokens(t[6]);both.retainAll(tokens(u[6]));var off=tokens(t[6]);off.removeAll(both);
+  String skills=need.isEmpty()?"No particular skills are required, so this counts in full.":miss.isEmpty()?"You have everything they need: "+words(hit)+".":hit.isEmpty()?"They need "+words(miss)+", which you haven't listed.":"You bring "+words(hit)+". They also need "+words(miss)+".";
+  String time=days.isEmpty()?"No fixed days, so this counts in full.":off.isEmpty()?"You're free on all their days: "+words(both)+".":both.isEmpty()?"They meet on "+words(off)+", which you haven't marked as free.":"You're both free on "+words(both)+". They also meet on "+words(off)+".";
+  String role=s[2]>0?"They're looking for "+a(t[7])+", the role you chose.":"They're looking for "+a(t[7])+". You chose "+u[7]+".";
+  String pref=s[3]>0?"You both prefer "+style(t[8])+".":"They prefer "+style(t[8])+". You prefer "+style(u[8])+".";
+  return List.of(new Reason("Skills",skills,s[0],40),new Reason("Schedule",time,s[1],30),new Reason("Role",role,s[2],20),new Reason("Work style",pref,s[3],10));
+ }
+ static String verdict(double total){return total>=80?"Strong match":total>=60?"Good match":total>=40?"Partial match":"Weak match";}
+ static String meters(List<Reason> list){StringBuilder b=new StringBuilder("<div class='meters'>");for(var x:list)b.append("<div><small>"+x.name()+" <b>"+fmt(x.got())+"/"+fmt(x.max())+"</b></small><div class='bar "+x.level()+"'><i style='width:"+fmt(100*x.got()/x.max())+"%'></i></div></div>");return b+"</div>";}
+ static String mark(String level){return "<span class='mark "+level+"' aria-hidden='true'>"+(level.equals("ok")?"✓":level.equals("part")?"~":"–")+"</span>";}
+ // On a card: the strongest reason to join and the biggest gap.
+ static String brief(List<Reason> list){
+  var good=list.stream().filter(x->x.got()>0).max(Comparator.comparingDouble(Reason::got));var gap=list.stream().filter(x->x.lost()>0&&(good.isEmpty()||x!=good.get())).max(Comparator.comparingDouble(Reason::lost));
+  StringBuilder b=new StringBuilder("<ul class='why'>");good.ifPresent(x->b.append("<li>"+mark(x.level())+esc(x.text())+"</li>"));gap.ifPresent(x->b.append("<li>"+mark(x.level())+esc(x.text())+"</li>"));return b+"</ul>";
+ }
+ static String explain(List<Reason> list){StringBuilder b=new StringBuilder("<ul class='fit'>");for(var x:list)b.append("<li>"+mark(x.level())+"<div><div class='fit-head'><b>"+x.name()+"</b><span>"+fmt(x.got())+" of "+fmt(x.max())+" points</span></div><div class='bar "+x.level()+"'><i style='width:"+fmt(100*x.got()/x.max())+"%'></i></div><p>"+esc(x.text())+"</p></div></li>");return b+"</ul>";}
+ static String joinButton(String[] u,String[] t,int size,String sid)throws Exception{
+  int uid=num(u[0]),tid=num(t[0]);if(member(uid,tid))return "<a class='button' href='/?page=workspace&team="+tid+"'>Open workspace</a>";
+  var r=one("SELECT status FROM requests WHERE team="+tid+" AND student="+uid);if(r!=null&&!reopenable(r[0]))return "<button disabled>Request "+esc(r[0])+"</button>";
+  if(size>=num(t[10]))return "<button disabled>Team is full</button>";
+  return (r==null?"":"<p class='muted small'>Previous request "+esc(r[0])+"</p>")+form("join",sid,hidden("team",t[0])+btn(r==null?"Request to join":"Request again"));
+ }
+ static String places(int size,String cap){int open=num(cap)-size;return size+" of "+cap+" members"+(open>0?" · "+open+(open==1?" place":" places")+" open":" · full");}
+ static String teamPage(String[] u,String sid,int tid)throws Exception{
+  var t=team(tid);double[] s=t==null?null:eligible(u,t);require(t!=null&&t[11].equals("1")&&(s!=null||member(num(u[0]),tid)),"This team is not in one of your classes.");
+  var people=people(tid);boolean inside=member(num(u[0]),tid);StringBuilder need=new StringBuilder();
+  for(String k:tokens(t[5])){var who=people.stream().filter(m->tokens(m[5]).contains(k)).map(m->m[2]).toList();need.append("<li>"+mark(who.isEmpty()?"no":"ok")+"<b>"+esc(pretty(k))+"</b> "+(who.isEmpty()?"still needed":"covered by "+esc(String.join(", ",who)))+"</li>");}
+  String about=panel("About this team","<dl class='facts'><div><dt>Looking for</dt><dd>"+esc(pretty(t[7]))+"</dd></div><div><dt>Meets</dt><dd>"+esc(t[12].isBlank()?words(tokens(t[6])):t[12])+"</dd></div><div><dt>Work style</dt><dd>"+esc(pretty(t[8]))+"</dd></div><div><dt>Size</dt><dd>"+places(people.size(),t[10])+"</dd></div></dl><h3>Skills the project needs</h3><ul class='why'>"+(need.length()==0?"<li>No particular skills.</li>":need)+"</ul>");
+  String fit="";if(!inside&&s!=null){double total=Arrays.stream(s).sum();var list=reasons(u,t,s);var miss=tokens(t[5]);miss.removeAll(tokens(u[5]));
+   fit=panel(total>=60?"Why this team fits you":"How this team fits you","<div class='fit-total'><div class='score'>"+fmt(total)+"%</div><div><b>"+verdict(total)+"</b><p class='muted small'>Skills 40, schedule 30, role 20 and work style 10 make 100.</p></div></div>"+explain(list)+(miss.isEmpty()?"":"<p class='tip'>Do you know "+esc(words(miss))+"? <a href='/?page=profile'>Add "+(miss.size()>1?"them":"it")+" to your profile</a> and this score rises by "+fmt(40.0*miss.size()/tokens(t[5]).size())+" points.</p>"));}
+  return "<p><a href='/'>‹ All teams</a></p><div class='hero'><span>"+esc(t[3]+"-"+t[4])+"</span><h1>"+esc(t[1])+"</h1><p>"+esc(t[2])+"</p><div class='hero-action'>"+joinButton(u,t,people.size(),sid)+"</div></div><div class='"+(fit.isEmpty()?"":"columns")+"'>"+fit+about+"</div>"+panel("Team members",roster(people,t[9]));
+ }
+ static String setup(String[] u,String sid,int step)throws Exception{
+  String[] title={"What can you do?","When are you free?","How do you like to work?"};step=Math.max(1,Math.min(3,step));
+  StringBuilder c=new StringBuilder();for(var k:classes(u[1]))c.append("<span>"+esc(k[0]+"-"+k[1])+"</span>");
+  String body=step==1?skillPicker("Pick your skills","Skills are worth 40 of the 100 points in every match.",u[5]):step==2?dayPicker("Pick your free days","Shared days are worth 30 points.",u[6]):select("role","The role you want (20 points)",ROLES,u[7])+select("pref","Where you like to work (10 points)",PREFS,u[8])+area("bio","A line about you (optional). Team leaders see it.",u[11],false);
+  return "<div class='setup'><p class='progress'>Profile step "+step+" of 3</p><div class='bar'><i style='width:"+(step*100/3)+"%'></i></div><section class='profile'><h1>"+title[step-1]+"</h1>"+form("setup",sid,hidden("step",String.valueOf(step))+"<div class='formgrid'>"+body+"</div><div class='actions'>"+(step>1?"<a class='button secondary' href='/?page=setup&step="+(step-1)+"'>Back</a>":"")+btn(step<3?"Continue":"Show my matches")+"</div>")+"</section><section class='profile from-registrar'><b>Already on your profile, from the registrar</b><div class='tags'>"+c+"</div></section></div>";
+ }
  static String fmt(double n){return String.format(Locale.ROOT,"%.0f",n);}
  record Match(String[] t,double[] score){double total(){return Arrays.stream(score).sum();}}
  static String discover(String[] u,String sid)throws Exception{
   int uid=num(u[0]);List<Match> list=new ArrayList<>();
-  for(var t:rows("SELECT id,title,description,course,section,skills,slots,role,pref,leader,capacity,active FROM teams WHERE active=1")){
+  for(var t:rows("SELECT "+TEAM+" FROM teams WHERE active=1")){
    int tid=num(t[0]);if(member(uid,tid)||count("SELECT count(*) FROM members WHERE team="+tid)>=num(t[10]))continue;
    double[] s=score(u,t);if(s!=null)list.add(new Match(t,s));
   }list.sort(Comparator.comparingDouble(Match::total).reversed());
-  StringBuilder b=new StringBuilder("<div class='hero'><span>YOUR NEXT GREAT PROJECT STARTS HERE</span><h1>Find your team, "+esc(u[2])+".</h1><p>Discover classmates with complementary skills and compatible schedules. We only show teams in your exact course and section.</p></div><div class='section'><h2>My classes</h2><span class='pill'>From registration</span></div><p class='muted'>Choose a class to see its teams.</p>"+classPicker(u,sid)+"<div class='stats'><div class='stat'><small>Current course</small><strong>"+esc(u[3])+"</strong></div><div class='stat'><small>Your section</small><strong>"+esc(u[4])+"</strong></div><div class='stat'><small>Eligible teams</small><strong>"+list.size()+"</strong></div></div><div class='section'><h2>Recommended teams</h2><span class='pill'>Same section only</span></div><p class='muted'>Ranked by your compatibility score.</p><label for='team-search'>Search recommended teams</label><input id='team-search' type='search' placeholder='Search team names or skills'><p id='search-count' class='muted small' aria-live='polite'></p>");
-  if(list.isEmpty())b.append("<div class='empty'><h3>No eligible teams</h3><p class='muted'>Teams in other sections or courses are hidden.</p><a class='button' href='/?page=teams'>Create a team</a></div>");
-  for(var m:list){var t=m.t();var s=m.score();var r=one("SELECT status FROM requests WHERE team="+t[0]+" AND student="+uid);String action=r==null?form("join",sid,hidden("team",t[0])+btn("Request to join")):reopenable(r[0])?"<p class='muted small'>Previous request "+esc(r[0])+"</p>"+form("join",sid,hidden("team",t[0])+btn("Request again")):"<button disabled>Request "+esc(r[0])+"</button>";
-   b.append("<article class='match-card'><div><span class='pill'>Academic project</span><h3 style='margin-top:15px'>"+esc(t[1])+"</h3><p class='muted'>"+esc(t[3])+" · Section "+esc(t[4])+" · Seeking "+esc(t[7])+"</p>"+tags(t)+"<p class='muted'>Score breakdown: skills "+fmt(s[0])+"/40 · schedule "+fmt(s[1])+"/30 · role "+fmt(s[2])+"/20 · preferences "+fmt(s[3])+"/10</p></div><div><div class='score'>"+fmt(m.total())+"%</div><small class='muted'>Compatibility</small><div class='bar'><i style='width:"+fmt(m.total())+"%'></i></div>"+action+"</div></article>");}
-  return b+panel("My profile","<p class='muted'>Your current skills and availability</p>"+tags(u)+"<p><a href='/?page=profile'>Edit profile</a></p>")+panel("My requests",requestList(u,sid,false));
+  String best=list.isEmpty()?"–":fmt(list.get(0).total())+"%";boolean bare=u[5].isBlank()||u[6].isBlank();
+  StringBuilder b=new StringBuilder("<div class='hero'><span>YOUR NEXT GREAT PROJECT STARTS HERE</span><h1>Find your team, "+esc(u[2])+".</h1><p>Teams in your own classes, ranked by how well they fit your skills, free days, role and work style.</p></div>"+(bare&&!isAdmin(u)?"<div class='notice nudge'>Your profile has no "+(u[5].isBlank()?"skills":"free days")+" yet, so scores are lower than they should be. <a href='/?page=setup'>Finish your profile</a></div>":"")+"<div class='section'><h2>My classes</h2><span class='pill'>From registration</span></div><p class='muted'>Choose a class to see its teams.</p>"+classPicker(u,sid)+"<div class='stats'><div class='stat'><small>Selected class</small><strong>"+esc(u[3]+"-"+u[4])+"</strong></div><div class='stat'><small>Teams with space</small><strong>"+list.size()+"</strong></div><div class='stat'><small>Best match</small><strong>"+best+"</strong></div></div><div class='section'><h2>Recommended teams</h2><span class='pill'>Same section only</span></div><label for='team-search'>Search recommended teams</label><input id='team-search' type='search' placeholder='Search team names or skills'><p id='search-count' class='muted small' aria-live='polite'></p>");
+  if(list.isEmpty())b.append("<div class='empty'><h3>No eligible teams</h3><p class='muted'>Teams in other sections or courses are hidden. You could start the first one here.</p><a class='button' href='/?page=teams'>Create a team</a></div>");
+  for(var m:list){var t=m.t();var people=people(num(t[0]));var why=reasons(u,t,m.score());StringBuilder faces=new StringBuilder();for(var p:people)faces.append(avatar(p[0],p[2]));
+   b.append("<article class='match-card'><div><h3><a href='/?page=team&team="+t[0]+"'>"+esc(t[1])+"</a></h3><p>"+esc(t[2])+"</p><div class='faces'><div>"+faces+"</div><span class='muted small'>"+esc(String.join(", ",people.stream().map(p->p[2]).toList()))+" · "+places(people.size(),t[10])+"</span></div><h4>"+(m.total()>=60?"Why it fits you":"How it fits you")+"</h4>"+brief(why)+meters(why)+"</div><div class='side'><div class='total'><div class='score'>"+fmt(m.total())+"%</div><div><b>"+verdict(m.total())+"</b><p class='muted small'>Seeking "+esc(a(t[7]))+"</p></div></div><div class='do'><a class='button secondary' href='/?page=team&team="+t[0]+"'>View team</a>"+joinButton(u,t,people.size(),sid)+"</div></div></article>");}
+  return b+panel("My requests",requestList(u,sid,false));
  }
  static String requestList(String[] u,String sid,boolean actions)throws Exception{
   StringBuilder b=new StringBuilder();for(var r:rows("SELECT requests.id,teams.title,requests.status,teams.course||'-'||teams.section,teams.id,teams.active FROM requests JOIN teams ON teams.id=requests.team WHERE student="+u[0]+" ORDER BY requests.id DESC")){
@@ -231,36 +337,35 @@ public class UniMatch {
   return b.length()==0?"<p class='muted'>No requests yet.</p>":b.toString();
  }
  static String profile(String[] u,String sid)throws Exception{
-  StringBuilder list=new StringBuilder();for(var c:classes(u[1]))list.append("<span>"+esc(c[0]+"-"+c[1]+" "+c[2])+"</span>");var account=one("SELECT email FROM uni_accounts WHERE uid="+lit(u[1]));
-  return panel("University record","<p class='muted'>Read from course registration. It cannot be edited here.</p><div class='rowline'><b>"+esc(u[2])+"</b> · "+esc(u[1])+" · "+esc(account[0])+"</div><div class='rowline'>Registered classes<div class='tags'>"+(list.length()==0?"None":list)+"</div></div>")
-   +panel("Matching profile","<p class='muted'>These answers decide your compatibility scores.</p>"+form("profile",sid,"<div class='formgrid'>"+input("skills","Skills (comma-separated)",u[5],false)+input("slots","Availability (comma-separated)",u[6],false)+input("role","Preferred role",u[7],true)+input("pref","Work preference",u[8],true)+"</div><p>"+btn("Save profile")+"</p>"));
+  StringBuilder list=new StringBuilder();for(var c:classes(u[1]))list.append("<span>"+esc(c[0]+"-"+c[1]+" "+c[2])+"</span>");var account=one("SELECT email,major,year FROM uni_accounts WHERE uid="+lit(u[1]));
+  return panel("University record","<p class='muted'>Read from the registrar. It cannot be edited here.</p><div class='person'>"+avatar(u[0],u[2])+"<div><h3>"+esc(u[2])+"</h3><p class='muted'>"+esc(u[1])+" · "+esc(account[0])+(account[1].isBlank()?"":"<br>"+esc(account[1])+" · "+esc(account[2]))+"</p></div></div><h3>Registered classes</h3><div class='tags'>"+(list.length()==0?"None":list)+"</div>")
+   +panel("Matching profile","<p class='muted'>These answers decide your compatibility scores.</p>"+form("profile",sid,"<div class='formgrid'>"+skillPicker("Skills","Worth 40 points",u[5])+dayPicker("Free days","Worth 30 points",u[6])+select("role","Preferred role (20 points)",ROLES,u[7])+select("pref","Work style (10 points)",PREFS,u[8])+area("bio","A line about you. Team leaders see it.",u[11],false)+"</div><p>"+btn("Save profile")+"</p>"));
  }
  static String teams(String[] u,String sid)throws Exception{
   StringBuilder options=new StringBuilder();for(var c:classes(u[1]))options.append("<option value='"+esc(c[0]+"-"+c[1])+"'"+(c[0].equals(u[3])&&c[1].equals(u[4])?" selected":"")+">"+esc(c[0]+"-"+c[1]+" "+c[2])+"</option>");
-  String create=form("create",sid,"<div class='formgrid'><div><label for='class'>Class</label><select id='class' name='class'>"+options+"</select></div>"+input("title","Team name","",true)+input("description","Project description","",true)+input("skills","Required skills","cpp,sql",false)+input("slots","Expected availability","sun,tue",false)+input("role","Seeking role","developer",true)+input("pref","Work preference","remote",true)+"<div><label for='capacity'>Capacity (including leader)</label><input type='number' id='capacity' name='capacity' min='2' max='10' value='4' required></div></div><p>"+btn("Create team")+"</p>");
-  StringBuilder list=new StringBuilder();for(var t:rows("SELECT teams.id,title,description,course||'-'||section FROM teams JOIN members ON members.team=teams.id WHERE members.student="+u[0]+" AND teams.active=1")){
+  String create=form("create",sid,"<div class='formgrid'><div><label for='class'>Class</label><select id='class' name='class'>"+options+"</select></div>"+input("title","Team name","",true)+area("description","What is the project?","",true)+skillPicker("Skills the project needs","Students who have these score higher.","")+dayPicker("Days you will meet","","")+select("role","Who are you looking for?",ROLES,"developer")+select("pref","Work style",PREFS,"remote")+input("meets","Meeting details (e.g. Sunday at 6 pm, online)","",false)+"<div><label for='capacity'>Capacity (including leader)</label><input type='number' id='capacity' name='capacity' min='2' max='10' value='4' required></div></div><p>"+btn("Create team")+"</p>");
+  StringBuilder list=new StringBuilder();for(var t:rows("SELECT teams.id,title,meets,course||'-'||section FROM teams JOIN members ON members.team=teams.id WHERE members.student="+u[0]+" AND teams.active=1")){
    list.append("<div class='rowline'><div class='itemhead'><div><h3>"+esc(t[1])+"</h3><p class='muted'>"+esc(t[3])+" · "+esc(t[2])+"</p></div><a class='button' href='/?page=workspace&team="+t[0]+"'>Open workspace</a></div></div>");}
   return panel("My teams",list.length()==0?"<p class='muted'>You have not joined a team yet.</p>":list.toString())+panel("Create a team","<p class='muted'>Only students registered in the class you choose can find it.</p>"+create);
  }
  static String workspace(String[] u,String sid,int tid)throws Exception{
   int uid=num(u[0]);var t=team(tid);require(t!=null&&t[11].equals("1")&&member(uid,tid),"This workspace is not available to your account.");boolean leader=t[9].equals(u[0]);
-  StringBuilder members=new StringBuilder();StringBuilder opts=new StringBuilder();
-  for(var a:rows("SELECT users.id,name,username FROM members JOIN users ON users.id=members.student WHERE team="+tid+" AND active=1")){
-   members.append("<div class='rowline'>"+esc(a[1])+" · "+esc(a[2])+(a[0].equals(t[9])?" · Leader":"")+"</div>");opts.append("<option value='"+a[0]+"'>"+esc(a[1])+"</option>");}
+  var people=people(tid);StringBuilder opts=new StringBuilder();for(var m:people)opts.append("<option value='"+m[0]+"'>"+esc(m[2])+"</option>");
   // Waiting applicants first, best match at the top; answered requests follow.
   record Applicant(String[] r,String[] user,double[] score){boolean waiting(){return r[1].equals("pending");}double total(){return score==null?-1:Arrays.stream(score).sum();}}
   List<Applicant> applicants=new ArrayList<>();if(leader)for(var r:rows("SELECT id,status,student FROM requests WHERE team="+tid+" ORDER BY id DESC")){String[] a=user(num(r[2]));applicants.add(new Applicant(r,a,eligible(a,t)));}
   applicants.sort(Comparator.comparing(Applicant::waiting).thenComparingDouble(Applicant::total).reversed());
   StringBuilder req=new StringBuilder();boolean best=true;
   for(var a:applicants){var s=a.score();
-   req.append("<div class='rowline applicant'><div><b>"+esc(a.user()[2])+"</b> · "+esc(a.user()[1])+" · <span class='status'>"+esc(a.r()[1])+"</span>"+(best&&a.waiting()&&s!=null?" <span class='pill'>Best match</span>":"")+(a.waiting()?tags(a.user())+(s==null?"<p class='muted small'>No longer registered in this class.</p>":"<p class='muted small'>Skills "+fmt(s[0])+"/40 · schedule "+fmt(s[1])+"/30 · role "+fmt(s[2])+"/20 · preferences "+fmt(s[3])+"/10</p>"):"")+"</div>");
+   req.append("<div class='rowline applicant'><div>"+avatar(a.user()[0],a.user()[2])+"<b>"+esc(a.user()[2])+"</b> · "+esc(a.user()[1])+" · <span class='status'>"+esc(a.r()[1])+"</span>"+(best&&a.waiting()&&s!=null?" <span class='pill'>Best match</span>":"")+(a.waiting()?(a.user()[11].isBlank()?"":"<p>"+esc(a.user()[11])+"</p>")+tags(a.user())+(s==null?"<p class='muted small'>No longer registered in this class.</p>":meters(reasons(a.user(),t,s))):"")+"</div>");
    if(a.waiting())req.append("<div><div class='score'>"+(s==null?"–":fmt(a.total())+"%")+"</div><div class='actions'>"+form("approve",sid,hidden("request",a.r()[0])+btn("Accept"))+form("reject",sid,hidden("request",a.r()[0])+btn("Reject"))+"</div></div>");
    req.append("</div>");best=false;}
   StringBuilder tasks=new StringBuilder();for(var r:rows("SELECT tasks.id,title,due,users.name,status,assignee FROM tasks JOIN users ON users.id=tasks.assignee WHERE team="+tid+" ORDER BY due,tasks.id")){
-   tasks.append("<div class='rowline'><h3>"+esc(r[1])+"</h3><p class='muted'>Due "+esc(r[2])+" · "+esc(r[3])+" · "+esc(r[4])+"</p>");
+   tasks.append("<div class='rowline'><h3>"+esc(r[1])+"</h3><p class='muted'>Due "+esc(r[2])+" · "+esc(r[3])+" · <span class='task "+(r[4].equals("Done")?"ok":r[4].equals("To do")?"no":"part")+"'>"+esc(r[4])+"</span></p>");
    if(leader||r[5].equals(u[0]))tasks.append(form("taskstatus",sid,hidden("task",r[0])+"<label>Status</label><select name='status'>"+Arrays.stream(new String[]{"To do","In progress","Done"}).map(s->"<option"+(s.equals(r[4])?" selected":"")+">"+s+"</option>").reduce("",String::concat)+"</select><p>"+btn("Update status")+"</p>"));tasks.append("</div>");}
   String add=leader?form("task",sid,hidden("team",String.valueOf(tid))+"<div class='formgrid'>"+input("title","Task title","",true)+"<div><label>Deadline</label><input type='date' name='due' min='"+java.time.LocalDate.now()+"' required></div><div><label>Assign to</label><select name='assignee'>"+opts+"</select></div></div><p>"+btn("Add task")+"</p>"):"";
-  return "<div class='hero'><span>"+esc(t[3]+"-"+t[4])+"</span><h1>"+esc(t[1])+"</h1><p>"+esc(t[2])+"</p></div>"+panel("Team members <span class='pill'>"+count("SELECT count(*) FROM members WHERE team="+tid)+" of "+t[10]+"</span>",members.toString())+(leader?panel("Join requests",req.length()==0?"<p class='muted'>No requests.</p>":"<p class='muted'>Ranked by compatibility with this team.</p>"+req):"")+panel("Project tasks", (tasks.length()==0?"<p class='muted'>No tasks yet.</p>":tasks.toString())+add);
+  int all=count("SELECT count(*) FROM tasks WHERE team="+tid),done=count("SELECT count(*) FROM tasks WHERE team="+tid+" AND status='Done'");
+  return "<div class='hero'><span>"+esc(t[3]+"-"+t[4])+"</span><h1>"+esc(t[1])+"</h1><p>"+esc(t[2])+"</p></div><div class='stats'><div class='stat'><small>Members</small><strong>"+people.size()+" of "+t[10]+"</strong></div><div class='stat'><small>Tasks done</small><strong>"+done+" of "+all+"</strong><div class='bar'><i style='width:"+(all==0?0:100*done/all)+"%'></i></div></div><div class='stat'><small>Meets</small><b>"+esc(t[12].isBlank()?words(tokens(t[6])):t[12])+"</b></div></div>"+panel("Team members",roster(people,t[9]))+(leader?panel("Join requests",req.length()==0?"<p class='muted'>No requests.</p>":"<p class='muted'>Ranked by compatibility with this team.</p>"+req):"")+panel("Project tasks", (tasks.length()==0?"<p class='muted'>No tasks yet.</p>":tasks.toString())+add);
  }
  static String notifications(String[] u,String sid)throws Exception{
   StringBuilder b=new StringBuilder();for(var r:rows("SELECT message,seen FROM notifications WHERE student="+u[0]+" ORDER BY id DESC"))b.append("<div class='rowline'>"+(r[1].equals("0")?"<span class='pill'>New</span> ":"")+esc(r[0])+"</div>");
@@ -272,7 +377,8 @@ public class UniMatch {
    b.append("<div class='rowline itemhead'><span>"+esc(r[2])+" · "+esc(r[1])+" · "+(r[3].isEmpty()?"Staff":esc(r[3]))+" · "+(r[6].equals("1")?"Active":"Disabled")+"</span>");
    if(!r[5].equals("1"))b.append(form("toggleuser",sid,hidden("user",r[0])+btn(r[6].equals("1")?"Disable":"Enable")));b.append("</div>");}
   StringBuilder t=new StringBuilder();for(var r:rows("SELECT id,title,course,section,active FROM teams ORDER BY id"))t.append("<div class='rowline itemhead'><span>"+esc(r[1])+" · "+esc(r[2])+"-"+esc(r[3])+"</span>"+form("toggleteam",sid,hidden("team",r[0])+btn(r[4].equals("1")?"Archive":"Restore"))+"</div>");
-  return panel("Manage users",b.toString())+panel("Manage teams",t.toString());
+  StringBuilder n=new StringBuilder("<div class='stats four'>");for(var k:new String[][]{{"Students","SELECT count(*) FROM users WHERE admin=0"},{"Active teams","SELECT count(*) FROM teams WHERE active=1"},{"Waiting requests","SELECT count(*) FROM requests WHERE status='pending'"},{"Open tasks","SELECT count(*) FROM tasks WHERE status!='Done'"}})n.append("<div class='stat'><small>"+k[0]+"</small><strong>"+count(k[1])+"</strong></div>");
+  return n+"</div>"+panel("Manage users",b.toString())+panel("Manage teams",t.toString());
  }
  static void send(HttpExchange x,int status,String type,String body)throws IOException{
   byte[] bytes=body.getBytes(StandardCharsets.UTF_8);x.getResponseHeaders().set("Content-Type",type+"; charset=utf-8");x.getResponseHeaders().set("Cache-Control",type.equals("text/css")||type.equals("application/javascript")?"public, max-age=31536000":"no-store");x.getResponseHeaders().set("X-Content-Type-Options","nosniff");x.getResponseHeaders().set("Content-Security-Policy","default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'");if(x.getRequestMethod().equals("HEAD")){x.sendResponseHeaders(status,-1);x.close();return;}x.sendResponseHeaders(status,bytes.length);try(var o=x.getResponseBody()){o.write(bytes);}
@@ -287,9 +393,14 @@ public class UniMatch {
    String[] a=one("SELECT uid,password,name,staff FROM uni_accounts WHERE uid="+lit(account.toUpperCase(Locale.ROOT))+" OR email="+lit(account.toLowerCase(Locale.ROOT)));
    require(a!=null&&valid(val(f,"password"),a[1]),"Incorrect university ID or password.");
    boolean first=sync(a[0],a[2],a[3].equals("1"));String[] r=one("SELECT id,active FROM users WHERE username="+lit(a[0]));require(r[1].equals("1"),"This account is disabled in UniMatch.");
-   startSession(x,sid,num(r[0]));return first?message("/?page=profile","Welcome, "+a[2]+". Your classes came from registration. Add your skills to get better matches."):a[3].equals("1")?"/?page=admin":"/";
+   startSession(x,sid,num(r[0]));return first?message("/?page=setup","Welcome, "+a[2]+". The registrar already had your classes. Three quick questions and you can see your matches."):a[3].equals("1")?"/?page=admin":"/";
   }
   if(act.equals("guest"))return startSession(x,sid,guest());
+  if(act.equals("lookup")){Record k=records.get(val(f,"record"));require(k!=null,"That took too long. Here is a new ID.");k.name=field(f,"name",30);return "/signup?record="+url(val(f,"record"));}
+  if(act.equals("activate")){
+   Record k=records.get(val(f,"record"));require(k!=null&&k.name!=null,"That took too long. Here is a new ID.");String pass=val(f,"password");require(pass.length()>=8&&pass.length()<=128,"Use at least 8 characters for the password.");
+   int id=activate(k,pass);records.remove(val(f,"record"));startSession(x,sid,id);return message("/?page=setup","Account created. Your ID is "+k.uid+". The registrar already had your "+k.classes.size()+" classes.");
+  }
   require(u!=null&&sid.equals(val(f,"csrf")),"Please sign in again.");
   if(act.equals("logout")){sessions.remove(sid);x.getResponseHeaders().add("Set-Cookie","UM=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");return "/";}
   synchronized(WRITE){return change(act,f,u,uid);}
@@ -298,15 +409,19 @@ public class UniMatch {
  static String change(String act,Map<String,String> f,String[] u,int uid)throws Exception{
   switch(act){
    case "profile":
-    sql("UPDATE users SET skills="+lit(optional(f,"skills",160))+", slots="+lit(optional(f,"slots",160))+", role="+lit(field(f,"role",100))+", pref="+lit(field(f,"pref",100))+" WHERE id="+uid);return message("/?page=profile","Profile saved.");
+    sql("UPDATE users SET skills="+lit(list(f,"skills"))+", slots="+lit(list(f,"slots"))+", role="+lit(field(f,"role",100))+", pref="+lit(field(f,"pref",100))+", bio="+lit(optional(f,"bio",200))+" WHERE id="+uid);return message("/?page=profile","Profile saved.");
+   case "setup":{
+    int step=num(val(f,"step"));require(step>=1&&step<=3,"Unknown step.");
+    sql("UPDATE users SET "+(step==1?"skills="+lit(list(f,"skills")):step==2?"slots="+lit(list(f,"slots")):"role="+lit(field(f,"role",100))+",pref="+lit(field(f,"pref",100))+",bio="+lit(optional(f,"bio",200)))+" WHERE id="+uid);
+    return step<3?"/?page=setup&step="+(step+1):message("/","Your profile is ready. Here are your matches.");}
    case "class":{
     String[] c=val(f,"class").split("-",2);require(c.length==2&&inClass(u,c[0],c[1])!=null,"You are not registered in that class.");
     sql("UPDATE users SET course="+lit(c[0])+",section="+lit(c[1])+" WHERE id="+uid);return "/";}
    case "create":{
     String[] c=val(f,"class").split("-",2);require(c.length==2&&inClass(u,c[0],c[1])!=null,"You are not registered in that class.");
     int cap=num(val(f,"capacity"));require(cap>=2&&cap<=10,"Capacity must be between 2 and 10.");
-    String[] values={field(f,"title",100),field(f,"description",160),c[0],c[1],optional(f,"skills",160),optional(f,"slots",160),field(f,"role",100),field(f,"pref",100)};
-    sql("BEGIN;INSERT INTO teams(title,description,course,section,skills,slots,role,pref,leader,capacity) VALUES("+String.join(",",Arrays.stream(values).map(UniMatch::lit).toList())+","+uid+","+cap+");INSERT INTO members VALUES(last_insert_rowid(),"+uid+");COMMIT;");return message("/?page=teams","Team created.");}
+    String[] values={field(f,"title",60),field(f,"description",200),c[0],c[1],list(f,"skills"),list(f,"slots"),field(f,"role",100),field(f,"pref",100),optional(f,"meets",100)};
+    sql("BEGIN;INSERT INTO teams(title,description,course,section,skills,slots,role,pref,meets,leader,capacity) VALUES("+String.join(",",Arrays.stream(values).map(UniMatch::lit).toList())+","+uid+","+cap+");INSERT INTO members VALUES(last_insert_rowid(),"+uid+");COMMIT;");return message("/?page=teams","Team created.");}
    case "join":{
     int tid=num(val(f,"team"));var t=team(tid);require(t!=null&&t[11].equals("1")&&eligible(u,t)!=null&&!member(uid,tid),"Team is not eligible.");require(count("SELECT count(*) FROM members WHERE team="+tid)<num(t[10]),"Team is full.");var old=one("SELECT id,status FROM requests WHERE team="+tid+" AND student="+uid);require(old==null||reopenable(old[1]),"Request already exists.");
     sql("BEGIN;"+(old==null?"INSERT INTO requests(team,student,status) VALUES("+tid+","+uid+",'pending');":"UPDATE requests SET status='pending' WHERE id="+old[0]+";")+"INSERT INTO notifications(student,message) VALUES("+t[9]+","+lit(u[2]+" requested to join "+t[1]) +");COMMIT;");return message("/","Request submitted (pending).");}
@@ -346,16 +461,17 @@ public class UniMatch {
    }
    require(List.of("GET","HEAD").contains(x.getRequestMethod()),"Unsupported method.");
    if(path.equals("/live")){if(u==null)send(x,401,"text/plain","");else send(x,200,"text/plain",String.join("\n",live(u)));return;}
+   if(u==null&&path.equals("/signup")){send(x,200,"text/html",signup(q.getOrDefault("record",""),""));return;}
    if(u==null){send(x,200,"text/html",auth(q.getOrDefault("msg",""),false,""));return;}
-   String page=q.getOrDefault("page","discover"),top=mainHead(u,page,sid);String content=switch(page){case "discover"->discover(u,sid);case "profile"->profile(u,sid);case "requests"->panel("My requests",requestList(u,sid,true));case "teams"->teams(u,sid);case "workspace"->workspace(u,sid,num(q.get("team")));case "notifications"->notifications(u,sid);case "admin"->admin(u,sid);default->throw new IllegalArgumentException("Page not found.");};
+   String page=q.getOrDefault("page","discover"),top=mainHead(u,page,sid);String content=switch(page){case "discover"->discover(u,sid);case "profile"->profile(u,sid);case "requests"->panel("My requests",requestList(u,sid,true));case "teams"->teams(u,sid);case "workspace"->workspace(u,sid,num(q.get("team")));case "team"->teamPage(u,sid,num(q.get("team")));case "setup"->setup(u,sid,num(q.getOrDefault("step","1")));case "notifications"->notifications(u,sid);case "admin"->admin(u,sid);default->throw new IllegalArgumentException("Page not found.");};
    send(x,200,"text/html",top+notice(q.getOrDefault("msg",""),false)+content+"<footer>UniMatch · Academic demonstration. Use sample data only.<br>"+deviceLabel()+"</footer></main></body></html>");
-  }catch(IllegalArgumentException e){try{if(u==null)send(x,400,"text/html",auth(e.getMessage(),true,val(f,"account")));else send(x,400,"text/html",mainHead(u,"discover",sid)+notice(e.getMessage(),true)+"<a class='button' href='/'>Back to dashboard</a></main></body></html>");}catch(Exception err){send(x,400,"text/plain","Request rejected.");}}
+  }catch(IllegalArgumentException e){try{if(u==null&&(act.equals("lookup")||act.equals("activate")))send(x,400,"text/html",signup(val(f,"record"),e.getMessage()));else if(u==null)send(x,400,"text/html",auth(e.getMessage(),true,val(f,"account")));else send(x,400,"text/html",mainHead(u,"discover",sid)+notice(e.getMessage(),true)+"<a class='button' href='/'>Back to dashboard</a></main></body></html>");}catch(Exception err){send(x,400,"text/plain","Request rejected.");}}
   catch(Exception e){e.printStackTrace();send(x,500,"text/plain","Application error. See server terminal.");}
  }
  public static void main(String[] args)throws Exception{
   System.setProperty("sun.net.httpserver.nodelay","true");System.setProperty("sun.net.httpserver.maxReqTime","20");
   init();String hostPort=System.getenv("PORT");int port=args.length>0?Integer.parseInt(args[0]):PUBLIC&&hostPort!=null?Integer.parseInt(hostPort):18765;
   HttpServer server=HttpServer.create(new InetSocketAddress(PUBLIC?"0.0.0.0":"127.0.0.1",port),100);server.createContext("/",UniMatch::handle);
-  server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(16));server.start();System.out.println("UniMatch running at http://127.0.0.1:"+port+" — Ctrl+C to stop.");
+  server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(64));server.start();System.out.println("UniMatch running at http://127.0.0.1:"+port+" — Ctrl+C to stop.");
  }
 }

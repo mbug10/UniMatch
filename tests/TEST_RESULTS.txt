@@ -1,6 +1,15 @@
 PASS sign-in form asks for university account
 PASS sign-in warns against real passwords
-PASS self-registration is gone
+PASS registrar record found by university ID
+PASS short password rejected and record kept
+PASS account starts with the registered classes
+PASS profile setup asks for skills, days and style
+PASS new student sees ranked matches
+PASS registrar record cannot be used twice
+PASS new account signs in again
+PASS team page explains the score
+PASS team page lists members and gaps
+PASS typed text is shown safely
 PASS wrong password rejected and ID kept
 PASS first sign-in creates profile from university record
 PASS official name cannot be edited
@@ -20,6 +29,7 @@ PASS workspace access blocked before approval
 PASS other section sees only its own teams
 PASS cross-section join denied
 PASS section stays blocked after trying to switch into it
+PASS team page hidden from other sections
 PASS other course sees only its own teams
 PASS class with no teams shows the empty state
 PASS cross-course join denied
